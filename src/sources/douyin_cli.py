@@ -11,15 +11,22 @@ from src.sources.base import VideoSource
 
 
 def _dict_to_video_item(d: Dict[str, Any], source: str = "douyin_cli") -> VideoItem:
+    title = str(d.get("title", "未命名视频") or "未命名视频")
+    # 文本补全后标题仍是占位符时，留给 enrich_video_text 用文案首行替换
     return VideoItem(
         aweme_id=str(d.get("aweme_id", "") or ""),
-        title=str(d.get("title", "未命名视频") or "未命名视频"),
+        title=title,
         video_url=str(d.get("video_url", "") or ""),
         tags=str(d.get("tags", "") or ""),
         heat=int(d.get("heat", 0) or 0),
         duration_ms=int(d.get("duration", 0) or 0),
         high_quality_text=str(d.get("high_quality_text", "") or ""),
         source=source,
+        extra={
+            "cover_url": str(d.get("cover_url", "") or ""),
+            "create_time": int(d.get("create_time", 0) or 0),
+            "raw_source": str(d.get("raw_source", "") or ""),
+        },
     )
 
 
@@ -45,12 +52,21 @@ class DouyinCLISource(VideoSource):
         return items
 
     def fetch_with_meta(
-        self, mode: str = "favorites", count: int = 20, max_time: int = 0
+        self, mode: str = "favorites", count: int = 20, max_time: int = 0,
+        enrich_text: bool = True,
     ) -> Tuple[List[VideoItem], Dict[str, Any]]:
+        """拉取并（默认）做 video text 文本补全。
+
+        enrich_text=True 时，对只有 ID 的条目逐条调 video text 补文案、
+        标题、标签。注意这一步补不了时长/热度（CLI 没有这个接口），
+        时长/热度见 douyin_page.py 的 Playwright 补全（可选）。
+        """
         if mode == "my_videos":
-            res = self.client.get_my_videos(count=count, max_time=max_time)
+            res = self.client.get_my_videos(count=count, max_time=max_time,
+                                            enrich_text=enrich_text)
         else:
-            res = self.client.get_favorites(count=count, max_time=max_time)
+            res = self.client.get_favorites(count=count, max_time=max_time,
+                                            enrich_text=enrich_text)
 
         videos = [_dict_to_video_item(v, source=f"douyin_cli:{mode}") for v in res.get("videos", [])]
         meta = {
@@ -59,6 +75,9 @@ class DouyinCLISource(VideoSource):
             "has_more": res.get("has_more", False),
             "cursor": res.get("cursor", 0),
             "filter_reason": res.get("filter_reason", {}),
+            # 标记这批是不是只有 ID（没有完整元数据），界面可用它提示用户
+            "id_only": bool(res.get("id_only", False)),
+            "enriched": int(res.get("enriched", 0) or 0),
         }
         return videos, meta
 
@@ -66,6 +85,7 @@ class DouyinCLISource(VideoSource):
         """
         尝试为 VideoItem 补充官方高质量视频文本。
         若已存在文本则直接返回；若服务端受限或无文本，优雅降级并返回原因说明。
+        补到文本后，标题是“作品 <id>”占位符时用文案首行替换，标签从文案提取。
         """
         if video.high_quality_text.strip():
             return video, ""
@@ -74,8 +94,27 @@ class DouyinCLISource(VideoSource):
 
         res = self.client.get_video_text(video.aweme_id)
         if res.get("available"):
-            updated = video.model_copy(update={"high_quality_text": res["text"]})
-            return updated, ""
+            text = res["text"]
+            update: Dict[str, Any] = {"high_quality_text": text}
+            title = (video.title or "").strip()
+            if not title or title == f"作品 {video.aweme_id}" or title == "未命名视频":
+                first = ""
+                for line in text.splitlines():
+                    line = line.strip()
+                    if line:
+                        import re as _re
+                        line = _re.sub(r"^(#\S+\s*)+", "", line).strip()
+                        line = _re.sub(r"(\s+#\S+)+$", "", line).strip()
+                        first = line[:40]
+                        break
+                if first:
+                    update["title"] = first
+            if not video.tags:
+                import re as _re
+                tags = _re.findall(r"#([^\s#]+)", text)
+                if tags:
+                    update["tags"] = ",".join(tags)
+            return video.model_copy(update=update), ""
         return video, str(res.get("reason", ""))
 
     def create_item_from_input(self, raw_url_or_id: str) -> Tuple[Optional[VideoItem], str]:

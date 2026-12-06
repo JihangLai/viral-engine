@@ -46,7 +46,7 @@ class VideoItem(BaseModel):
     def duration_str(self) -> str:
         sec = self.duration_sec
         if sec <= 0:
-            return "00:00"
+            return "未知"  # 0 不是 0 秒，是没拿到时长；别再显示误导人的 00:00
         return f"{sec // 60:02d}:{sec % 60:02d}"
 
 
