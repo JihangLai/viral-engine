@@ -7,6 +7,7 @@ import glob
 import os
 import subprocess
 import sys
+from pathlib import Path
 from typing import List, Optional
 
 import pandas as pd
@@ -14,13 +15,16 @@ import pandas as pd
 from src.domain.models import VideoItem
 from src.sources.base import VideoSource
 
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_DOUYIN_DATA_DIR = str(PROJECT_ROOT / "data" / "douyin")
+
 
 class DouyinCrawlerSource(VideoSource):
     """兼容既有 data/douyin CSV 文件与 run_douyin_custom.py 爬虫的数据源。"""
 
     source_name = "douyin_crawler"
 
-    def __init__(self, data_dir: str = os.path.join("data", "douyin")):
+    def __init__(self, data_dir: str = DEFAULT_DOUYIN_DATA_DIR):
         self.data_dir = data_dir
 
     def list_csv_files(self) -> List[str]:

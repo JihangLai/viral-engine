@@ -13,8 +13,10 @@
 跑法：python -m pytest tests/test_douyin_metadata.py -v
 （不需要登录、不需要联网。）
 """
+import json
 import sys
 import unittest
+import urllib.parse
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -24,10 +26,17 @@ if str(ROOT_DIR) not in sys.path:
 from douyin_cli_client import (  # noqa: E402
     DouyinOpenCLIClient,
     _extract_items_and_ids,
+    is_placeholder_title,
     normalize_cli_video_item,
 )
 from src.domain.models import VideoItem  # noqa: E402
-from src.sources.douyin_page import extract_from_page_html  # noqa: E402
+from src.sources.douyin_cli import DouyinCLISource  # noqa: E402
+from src.sources.douyin_page import (  # noqa: E402
+    extract_from_next_data,
+    extract_from_page_html,
+    extract_from_page_text,
+    parse_cn_count,
+)
 
 
 class TestNormalize(unittest.TestCase):
@@ -76,6 +85,57 @@ class TestNormalize(unittest.TestCase):
         self.assertEqual(v["duration"], 45200)
         self.assertEqual(v["heat"], 88)
 
+    def test_cover_url_list_not_stringified(self):
+        v = normalize_cli_video_item({
+            "aweme_id": "1001",
+            "desc": "封面测试",
+            "cover": {"url_list": ["https://example.com/a.jpg", "https://example.com/b.jpg"]},
+        })
+        self.assertEqual(v["cover_url"], "https://example.com/a.jpg")
+
+    def test_invalid_duration_sec_does_not_crash(self):
+        v = normalize_cli_video_item({"aweme_id": "1002", "desc": "坏时长", "duration_s": "not_a_number"})
+        self.assertEqual(v["duration"], 0)
+
+    def test_placeholder_title_detection(self):
+        self.assertTrue(is_placeholder_title("作品 12345", "12345"))
+        self.assertTrue(is_placeholder_title("抖音作品 12345", "12345"))
+        self.assertTrue(is_placeholder_title("未命名视频", "12345"))
+        self.assertFalse(is_placeholder_title("控油洗发水测评", "12345"))
+
+    def test_open_cli_item_info_nested_schema(self):
+        """验证真实线上 user favorites 返回的 ItemInfo.{BaseInfo,ShareInfo,VideoInfo,StatisticsInfo} 结构。"""
+        raw = {
+            "ItemInfo": {
+                "BaseInfo": {
+                    "Id": 7714323836976809097,
+                    "CreateTime": 1796130985,
+                    "Desc": "学了这么多年语文 此情此景如何描述 #风景",
+                    "ItemTitle": "",
+                },
+                "ShareInfo": {
+                    "Url": "https://www.iesdouyin.com/share/video/7714323836976809097/",
+                },
+                "VideoInfo": {
+                    "Cover": {"UrlList": ["https://p3.douyinpic.com/cover.jpg"]},
+                },
+                "StatisticsInfo": {
+                    "DiggCountI64": 389159,
+                    "CommentCountI64": 2653,
+                    "ShareCountI64": 76619,
+                    "CollectCount": 25283,
+                },
+            }
+        }
+        v = normalize_cli_video_item(raw)
+        self.assertEqual(v["aweme_id"], "7714323836976809097")
+        self.assertEqual(v["title"], "学了这么多年语文 此情此景如何描述 #风景")
+        self.assertEqual(v["heat"], 389159)
+        self.assertEqual(v["tags"], "风景")
+        self.assertEqual(v["cover_url"], "https://p3.douyinpic.com/cover.jpg")
+        self.assertEqual(v["create_time"], 1796130985)
+        self.assertIn("7714323836976809097", v["video_url"])
+
 
 class TestEnrichWithText(unittest.TestCase):
     def test_text_fills_title_and_tags(self):
@@ -99,6 +159,40 @@ class TestEnrichWithText(unittest.TestCase):
         self.assertEqual(n, 0)
         self.assertEqual(videos[0]["title"], "作品 7612897462147217061")
 
+    def test_direct_input_placeholder_title_replaced(self):
+        client = DouyinOpenCLIClient(bin_path="/nonexistent/douyin-open-cli")
+        client.is_available = lambda: True
+        client.get_video_text = lambda vid: {
+            "ok": True,
+            "available": True,
+            "text": "直提标题测试 #爆款 #剪辑\n正文内容",
+        }
+        src = DouyinCLISource(client=client)
+        item, note = src.create_item_from_input("https://www.douyin.com/video/7612897462147217061")
+        self.assertEqual(note, "")
+        self.assertEqual(item.title, "直提标题测试")
+        self.assertEqual(item.tags, "爆款,剪辑")
+
+    def test_favorites_default_skips_enrich_while_my_videos_enables(self):
+        calls = {}
+        client = DouyinOpenCLIClient(bin_path="/nonexistent/douyin-open-cli")
+
+        def fake_fav(count=20, max_time=0, enrich_text=False):
+            calls["favorites"] = enrich_text
+            return {"ok": True, "videos": [], "has_more": False, "cursor": 0, "filter_reason": {}}
+
+        def fake_mine(count=20, max_time=0, enrich_text=False):
+            calls["my_videos"] = enrich_text
+            return {"ok": True, "videos": [], "has_more": False, "cursor": 0, "filter_reason": {}}
+
+        client.get_favorites = fake_fav
+        client.get_my_videos = fake_mine
+        src = DouyinCLISource(client=client)
+        src.fetch_with_meta(mode="favorites", count=5)
+        src.fetch_with_meta(mode="my_videos", count=5)
+        self.assertFalse(calls["favorites"])
+        self.assertTrue(calls["my_videos"])
+
 
 class TestPageExtractor(unittest.TestCase):
     def test_next_data(self):
@@ -116,6 +210,46 @@ class TestPageExtractor(unittest.TestCase):
 
     def test_no_next_data_returns_empty(self):
         self.assertEqual(extract_from_page_html("<html></html>"), {})
+
+    def test_render_data_url_encoded_extraction(self):
+        payload = {
+            "app": {
+                "videoDetail": {
+                    "desc": "渲染数据标题 #护发",
+                    "video": {"duration": 21000},
+                    "statistics": {"digg_count": 5600},
+                }
+            }
+        }
+        encoded = urllib.parse.quote(json.dumps(payload, ensure_ascii=False))
+        html = f'<html><script id="RENDER_DATA" type="application/json">{encoded}</script></html>'
+        meta = extract_from_page_html(html)
+        self.assertEqual(meta.get("title"), "渲染数据标题 #护发")
+        self.assertEqual(meta.get("duration_ms"), 21000)
+        self.assertEqual(meta.get("stats", {}).get("digg_count"), 5600)
+        self.assertEqual(meta.get("tags"), "护发")
+
+    def test_aweme_detail_xhr_extraction(self):
+        xhr = {
+            "aweme_detail": {
+                "desc": "XHR详情标题",
+                "video": {"duration": 19411},
+                "statistics": {"digg_count": 21796, "comment_count": 320},
+                "text_extra": [{"hashtag_name": "好物"}],
+            }
+        }
+        meta = extract_from_next_data(xhr)
+        self.assertEqual(meta["title"], "XHR详情标题")
+        self.assertEqual(meta["duration_ms"], 19411)
+        self.assertEqual(meta["stats"]["digg_count"], 21796)
+        self.assertEqual(meta["tags"], "好物")
+
+    def test_parse_cn_count_and_page_text(self):
+        self.assertEqual(parse_cn_count("1.2万"), 12000)
+        self.assertEqual(parse_cn_count("3.5千"), 3500)
+        self.assertEqual(parse_cn_count("1,234"), 1234)
+        res = extract_from_page_text("点赞 3.5万 评论 120")
+        self.assertEqual(res["stats"]["digg_count"], 35000)
 
 
 class TestDurationUnknown(unittest.TestCase):

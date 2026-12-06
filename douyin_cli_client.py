@@ -111,12 +111,18 @@ def _duration_to_ms(value: Any) -> int:
 
 
 def _unwrap_aweme(item: Dict[str, Any]) -> Dict[str, Any]:
-    """有的返回把完整对象包在 aweme / Aweme / data 字段里，先解一层。"""
+    """解包嵌套对象：兼容 aweme/Aweme/aweme_detail 及抖音开放平台 ItemInfo.{BaseInfo,ShareInfo,VideoInfo,StatisticsInfo}。"""
     merged = dict(item)
-    for key in ("aweme", "Aweme", "aweme_detail", "AwemeDetail"):
+    for key in ("aweme", "Aweme", "aweme_detail", "AwemeDetail", "ItemInfo", "item_info"):
         nested = merged.get(key)
         if isinstance(nested, dict):
             for k, v in nested.items():
+                merged.setdefault(k, v)
+    # 抖音开放 CLI collect_list/publish_list 的标准分组字段：BaseInfo / ShareInfo / VideoInfo / StatisticsInfo
+    for sub in ("BaseInfo", "base_info", "ShareInfo", "share_info"):
+        sub_dict = merged.get(sub)
+        if isinstance(sub_dict, dict):
+            for k, v in sub_dict.items():
                 merged.setdefault(k, v)
     return merged
 
@@ -136,6 +142,16 @@ def _title_from_text(text: str, aweme_id: str = "") -> str:
 
 def _tags_from_text(text: str) -> List[str]:
     return re.findall(r"#([^\s#]+)", text or "")
+
+
+def is_placeholder_title(title: str, aweme_id: str = "") -> bool:
+    """判断标题是否为系统生成的占位符。"""
+    t = (title or "").strip()
+    if not t or t == "未命名视频":
+        return True
+    if aweme_id and t in (f"作品 {aweme_id}", f"抖音作品 {aweme_id}"):
+        return True
+    return bool(re.match(r"^(?:抖音)?作品\s+\d+$", t))
 
 
 def normalize_cli_video_item(item: Any) -> Dict[str, Any]:
@@ -169,7 +185,7 @@ def normalize_cli_video_item(item: Any) -> Dict[str, Any]:
         aweme_id = extract_video_id(str(_pick(item, "share_url", "ShareUrl", "shareUrl",
                                              "url", "Url", default="") or ""))
 
-    title = str(_pick(item, "title", "Title", "item_title", "itemTitle", "desc", "Desc",
+    title = str(_pick(item, "title", "Title", "item_title", "ItemTitle", "itemTitle", "desc", "Desc",
                       "caption", "Caption", "caption_text", "text", "Text",
                       "share_title", "ShareTitle", default="") or "").strip()
     if not title and aweme_id:
@@ -193,22 +209,24 @@ def normalize_cli_video_item(item: Any) -> Dict[str, Any]:
         tags_list = _tags_from_text(title)
     tags_str = ",".join(tags_list)
 
-    # 提取点赞/热度：优先点赞数，其次播放量；都没有就是 0（未知，不是真 0）
-    stats = _pick(item, "statistics", "Statistics", "stats", "Stats", default={}) or {}
+    # 提取点赞/热度：优先点赞数（含开放平台 DiggCountI64），其次播放量/收藏数
+    stats = _pick(item, "statistics", "Statistics", "StatisticsInfo", "statistics_info", "stats", "Stats", default={}) or {}
     if not isinstance(stats, dict):
         stats = {}
     heat_raw = _pick(
         stats,
-        "digg_count", "DiggCount", "diggCount", "like_count", "LikeCount", "likeCount",
-        "play_count", "PlayCount", "playCount",
-        default=_pick(item, "digg_count", "DiggCount", "diggCount", "like_count",
+        "digg_count", "DiggCount", "diggCount", "DiggCountI64", "digg_count_i64",
+        "like_count", "LikeCount", "likeCount",
+        "play_count", "PlayCount", "playCount", "PlayCountI64",
+        "collect_count", "CollectCount",
+        default=_pick(item, "digg_count", "DiggCount", "diggCount", "DiggCountI64", "like_count",
                       "LikeCount", "likeCount", "play_count", "PlayCount", "playCount",
                       "heat", "Heat", default=0),
     )
     heat = _as_int(heat_raw, 0)
 
     # 提取时长：毫秒优先；显式秒字段换算；duration 浮点按秒、整数按毫秒
-    video_obj = _pick(item, "video", "Video", default={}) or {}
+    video_obj = _pick(item, "video", "Video", "VideoInfo", "video_info", default={}) or {}
     if not isinstance(video_obj, dict):
         video_obj = {}
     duration = 0
@@ -218,25 +236,33 @@ def normalize_cli_video_item(item: Any) -> Dict[str, Any]:
     if not duration:
         dur_s = _pick(item, "duration_s", "duration_sec", "durationSec", "duration_seconds",
                       "length_s", default=None)
-        if dur_s is not None:
-            duration = _as_int(float(dur_s) * 1000, 0) if dur_s not in (None, "") else 0
+        if dur_s not in (None, ""):
+            try:
+                duration = _as_int(float(dur_s) * 1000, 0)
+            except (ValueError, TypeError):
+                duration = 0
     if not duration:
         dur_raw = _pick(video_obj, "duration", "Duration", "duration_ms", "DurationMs",
                         default=_pick(item, "duration", "Duration", "length", "Length", default=0))
         duration = _duration_to_ms(dur_raw)
 
     cover = ""
-    cover_obj = _pick(item, "cover", "Cover", "origin_cover", "OriginCover", default=None)
+    cover_obj = _pick(video_obj, "cover", "Cover", "origin_cover", "OriginCover",
+                      default=_pick(item, "cover", "Cover", "origin_cover", "OriginCover", default=None))
     if isinstance(cover_obj, dict):
-        cover = str(_pick(cover_obj, "url", "Url", "url_list", default="") or "")
+        direct_url = _pick(cover_obj, "url", "Url", default="")
+        if isinstance(direct_url, str) and direct_url.strip():
+            cover = direct_url.strip()
         if not cover:
             urls = cover_obj.get("url_list") or cover_obj.get("UrlList") or []
             if isinstance(urls, list) and urls:
-                cover = str(urls[0])
+                cover = str(urls[0]).strip()
+    elif isinstance(cover_obj, list) and cover_obj:
+        cover = str(cover_obj[0]).strip()
     elif cover_obj:
-        cover = str(cover_obj)
+        cover = str(cover_obj).strip()
     if not cover:
-        cover = str(_pick(item, "cover_url", "CoverUrl", "coverUrl", "thumbnail", default="") or "")
+        cover = str(_pick(item, "cover_url", "CoverUrl", "coverUrl", "thumbnail", default="") or "").strip()
 
     create_time = _as_int(_pick(item, "create_time", "CreateTime", "createTime",
                                 "create_time_ms", default=0), 0)
@@ -482,8 +508,7 @@ class DouyinOpenCLIClient:
                 v["high_quality_text"] = res["text"]
                 if not v.get("tags"):
                     v["tags"] = ",".join(_tags_from_text(res["text"]))
-                title = (v.get("title") or "").strip()
-                if not title or title == f"作品 {vid}" or title == "未命名视频":
+                if is_placeholder_title(v.get("title") or "", vid):
                     v["title"] = _title_from_text(res["text"], vid)
                 enriched += 1
             if delay:

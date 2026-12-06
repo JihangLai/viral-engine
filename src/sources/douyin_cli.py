@@ -5,7 +5,14 @@
 """
 from typing import Any, Dict, List, Optional, Tuple
 
-from douyin_cli_client import DouyinOpenCLIClient, extract_video_id, save_videos_to_csv
+from douyin_cli_client import (
+    DouyinOpenCLIClient,
+    _tags_from_text,
+    _title_from_text,
+    extract_video_id,
+    is_placeholder_title,
+    save_videos_to_csv,
+)
 from src.domain.models import VideoItem
 from src.sources.base import VideoSource
 
@@ -53,20 +60,22 @@ class DouyinCLISource(VideoSource):
 
     def fetch_with_meta(
         self, mode: str = "favorites", count: int = 20, max_time: int = 0,
-        enrich_text: bool = True,
+        enrich_text: Optional[bool] = None,
     ) -> Tuple[List[VideoItem], Dict[str, Any]]:
-        """拉取并（默认）做 video text 文本补全。
+        """拉取视频列表并按需执行 video text 文本补全。
 
-        enrich_text=True 时，对只有 ID 的条目逐条调 video text 补文案、
-        标题、标签。注意这一步补不了时长/热度（CLI 没有这个接口），
-        时长/热度见 douyin_page.py 的 Playwright 补全（可选）。
+        默认策略（enrich_text=None）：
+        - mode='my_videos'：默认开启（本账号发布作品支持官方 video text 提取）；
+        - mode='favorites'：默认关闭（收藏多为他人作品，video text 服务端限制仅查本人作品，
+          默认关闭可避免串行触发 N 次必败子进程调用导致卡顿）。
         """
+        should_enrich = (mode == "my_videos") if enrich_text is None else bool(enrich_text)
         if mode == "my_videos":
             res = self.client.get_my_videos(count=count, max_time=max_time,
-                                            enrich_text=enrich_text)
+                                            enrich_text=should_enrich)
         else:
             res = self.client.get_favorites(count=count, max_time=max_time,
-                                            enrich_text=enrich_text)
+                                            enrich_text=should_enrich)
 
         videos = [_dict_to_video_item(v, source=f"douyin_cli:{mode}") for v in res.get("videos", [])]
         meta = {
@@ -96,22 +105,12 @@ class DouyinCLISource(VideoSource):
         if res.get("available"):
             text = res["text"]
             update: Dict[str, Any] = {"high_quality_text": text}
-            title = (video.title or "").strip()
-            if not title or title == f"作品 {video.aweme_id}" or title == "未命名视频":
-                first = ""
-                for line in text.splitlines():
-                    line = line.strip()
-                    if line:
-                        import re as _re
-                        line = _re.sub(r"^(#\S+\s*)+", "", line).strip()
-                        line = _re.sub(r"(\s+#\S+)+$", "", line).strip()
-                        first = line[:40]
-                        break
-                if first:
-                    update["title"] = first
+            if is_placeholder_title(video.title, video.aweme_id):
+                extracted_title = _title_from_text(text, video.aweme_id)
+                if extracted_title and not is_placeholder_title(extracted_title, video.aweme_id):
+                    update["title"] = extracted_title
             if not video.tags:
-                import re as _re
-                tags = _re.findall(r"#([^\s#]+)", text)
+                tags = _tags_from_text(text)
                 if tags:
                     update["tags"] = ",".join(tags)
             return video.model_copy(update=update), ""

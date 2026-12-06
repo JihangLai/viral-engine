@@ -2,11 +2,11 @@
 from .base import VideoSource
 from .douyin_cli import DouyinCLISource
 from .douyin_crawler import DouyinCrawlerSource
-from .local_video import LocalVideoSource
+from .douyin_page import enrich_videos_with_page
 
 __all__ = [
     "VideoSource",
     "DouyinCLISource",
     "DouyinCrawlerSource",
-    "LocalVideoSource",
+    "enrich_videos_with_page",
 ]
