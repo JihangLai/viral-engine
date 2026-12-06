@@ -1,0 +1,51 @@
+# ==================== Python ====================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# ==================== 虚拟环境 ====================
+.venv/
+.venv*/
+venv/
+venv*/
+env/
+py312/
+*.zip
+
+# ==================== 敏感配置与密钥（严禁提交） ====================
+.env
+.env.*
+!.env.example
+*_cookies*.txt
+*cookie*.txt
+*.cookie
+*.pem
+*.key
+secrets.json
+
+# ==================== 本地数据、浏览器态与日志 ====================
+data/
+browser_data/
+logs/
+*.log
+*.log.*
+cache/
+temp_image/
+upload_file/
+debug_*
+verify_*
+
+# ==================== IDE 与操作系统 ====================
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
