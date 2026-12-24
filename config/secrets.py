@@ -56,6 +56,7 @@ try:
     LLM_TEMPERATURE = float(_env("LLM_TEMPERATURE", "0.7") or "0.7")
 except ValueError:
     LLM_TEMPERATURE = 0.7
+LLM_BYPASS_PROXY = _env("LLM_BYPASS_PROXY", "false").lower() in ("1", "true", "yes", "on")
 
 # ==================== 方式二：Muse OpenAI 兼容接口配置 ====================
 MUSE_API_KEY = _env("MUSE_API_KEY")
@@ -70,3 +71,9 @@ MUSE_RELAY_DIR = _env("MUSE_RELAY_DIR")
 MUSE_RELAY_WORKSPACE_ROOT = _env("MUSE_RELAY_WORKSPACE_ROOT")
 MUSE_RELAY_SOURCE = _env("MUSE_RELAY_SOURCE", "pane") or "pane"
 MUSE_RELAY_ANSWER_LANGUAGE = _env("MUSE_RELAY_ANSWER_LANGUAGE", "zh") or "zh"
+
+# ==================== Gemini API 提示词生图配置（全部由 .env 提供，禁止硬编码模型与密钥） ====================
+GEMINI_API_KEY = _env("GEMINI_API_KEY") or _env("GOOGLE_API_KEY")
+GEMINI_IMAGE_MODEL = _env("GEMINI_IMAGE_MODEL")
+GEMINI_IMAGE_ASPECT_RATIO = _env("GEMINI_IMAGE_ASPECT_RATIO", "9:16") or "9:16"
+GEMINI_IMAGE_SIZE = _env("GEMINI_IMAGE_SIZE", "1K") or "1K"
