@@ -33,6 +33,8 @@ from src.agent import AgentModelConfig, DouyinBreakdownAgent, ModelConfigError, 
 from src.domain.models import VideoItem, now_iso  # noqa: E402
 from src.sources import (  # noqa: E402
     DouyinCrawlerSource,
+    GeminiImageError,
+    GeminiImageGenerator,
     MuseRelayClient,
     MuseRelayError,
     build_relay_prompt,
@@ -43,10 +45,11 @@ from src.sources import (  # noqa: E402
 
 DATA_DIR = ROOT_DIR / "data"
 EXTRACTED_FRAMES_DIR = DATA_DIR / "extracted_frames"
+GENERATED_IMAGES_DIR = DATA_DIR / "generated_images"
 REPORTS_DIR = DATA_DIR / "breakdown_reports"
 WEB_DIR = ROOT_DIR / "web"
 
-for d in (EXTRACTED_FRAMES_DIR, REPORTS_DIR, WEB_DIR):
+for d in (EXTRACTED_FRAMES_DIR, GENERATED_IMAGES_DIR, REPORTS_DIR, WEB_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(title="抖音扫码采集与逐帧拉片工作台 API", version="2.0.0")
@@ -57,6 +60,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.mount("/frames", StaticFiles(directory=str(EXTRACTED_FRAMES_DIR)), name="frames")
+app.mount("/generated-images", StaticFiles(directory=str(GENERATED_IMAGES_DIR)), name="generated_images")
 
 _crawler_lock = threading.Lock()
 _crawler_state: Dict[str, Any] = {
@@ -72,6 +76,9 @@ _crawler_proc: Optional[subprocess.Popen] = None
 _tasks_lock = threading.Lock()
 _tasks: Dict[str, Dict[str, Any]] = {}
 
+_image_tasks_lock = threading.Lock()
+_image_tasks: Dict[str, Dict[str, Any]] = {}
+
 
 def _to_frame_url(img_path: str) -> str:
     try:
@@ -82,7 +89,7 @@ def _to_frame_url(img_path: str) -> str:
 
 
 def _parse_shot_prompts_from_markdown(markdown_text: str) -> List[Dict[str, str]]:
-    """从拉片报告 Markdown 中提取各镜头的 T2I/I2V 提示词卡片，方便一键复制。"""
+    """从拉片报告 Markdown 中提取各镜头的「逐秒拆解时间轴」与「首帧生图提示词（T2I）」。"""
     if not markdown_text:
         return []
     sections = re.split(r"(?=^###\s*镜头\s*\d+)", markdown_text, flags=re.MULTILINE)
@@ -115,9 +122,7 @@ def _parse_shot_prompts_from_markdown(markdown_text: str) -> List[Dict[str, str]
         per_second = _extract_per_second()
         t2i_en = _extract_block(r"首帧生图提示词（T2I\s*-\s*英文）")
         t2i_zh = _extract_block(r"首帧生图提示词（T2I\s*-\s*中文）")
-        i2v_en = _extract_block(r"图生视频动态词（I2V\s*-\s*英文）")
-        i2v_zh = _extract_block(r"图生视频动态词（I2V\s*-\s*中文）")
-        if any([per_second, t2i_en, t2i_zh, i2v_en, i2v_zh]):
+        if any([per_second, t2i_en, t2i_zh]):
             cards.append(
                 {
                     "title": title,
@@ -125,8 +130,6 @@ def _parse_shot_prompts_from_markdown(markdown_text: str) -> List[Dict[str, str]
                     "t2i_en": t2i_en,
                     "t2i_en_no_ar": re.sub(r"\s*--ar\s+\S+\s*$", "", t2i_en).strip(),
                     "t2i_zh": t2i_zh,
-                    "i2v_en": i2v_en,
-                    "i2v_zh": i2v_zh,
                 }
             )
     return cards
@@ -167,6 +170,19 @@ class MuseRelayPushRequest(BaseModel):
     custom_prompt: str = ""
 
 
+class GeminiImageGenerateRequest(BaseModel):
+    per_second: str = ""
+    prompt: str = ""
+    global_anchors: str = ""
+    extra_note: str = ""
+    film_id: str = ""
+    shot_index: int = 1
+    aspect_ratio: str = ""
+    image_size: str = ""
+    api_key: str = ""
+    model: str = ""
+
+
 @app.get("/", response_class=HTMLResponse)
 def serve_index():
     index_file = WEB_DIR / "index.html"
@@ -184,6 +200,7 @@ def health():
 def get_config():
     """仅返回脱敏后的配置就绪状态与模型展示名称，绝不向前端暴露 API Key、Cookies、底层接口地址或本机路径。"""
     relay = MuseRelayClient()
+    gem = GeminiImageGenerator(output_dir=str(GENERATED_IMAGES_DIR))
     return {
         "default_mode": secrets.AGENT_MODE,
         "api": {
@@ -200,6 +217,12 @@ def get_config():
         "muse_relay": {
             "configured": relay.configured,
             "paused": relay.is_paused(),
+        },
+        "gemini_image": {
+            "configured": gem.configured,
+            "model": secrets.GEMINI_IMAGE_MODEL,
+            "aspect_ratio": secrets.GEMINI_IMAGE_ASPECT_RATIO,
+            "image_size": secrets.GEMINI_IMAGE_SIZE,
         },
     }
 
@@ -399,9 +422,14 @@ def _run_analyze_task(task_id: str, req: AnalyzeRequest):
 
         _update(
             shots_preview=shots_preview,
-            message=f"抽帧完成（共 {shots_preview.get('shot_count', 0)} 个镜头），多模态模型正在逐帧观看并生成拉片报告...",
+            message=f"抽帧完成（共 {shots_preview.get('shot_count', 0)} 个镜头），正在启动并发多模态逐秒看帧...",
         )
-        result = agent.analyze_extracted_shots(shots_preview, focus=req.focus, video_item=item)
+        result = agent.analyze_extracted_shots(
+            shots_preview,
+            focus=req.focus,
+            video_item=item,
+            progress_callback=lambda msg: _update(message=msg),
+        )
         saved_paths = DouyinBreakdownAgent.save_report(result) if req.save else {}
         shot_cards = _parse_shot_prompts_from_markdown(result.final_answer)
         global_anchors = extract_global_anchors_from_markdown(result.final_answer)
@@ -568,6 +596,100 @@ def get_muse_relay_artifact(req_id: str, filename: str):
     if target is None:
         raise HTTPException(status_code=404, detail="未找到对应的生成成品文件。")
     return FileResponse(str(target))
+
+
+def _run_gemini_image_task(task_id: str, req: GeminiImageGenerateRequest):
+    def _update(**kwargs):
+        with _image_tasks_lock:
+            _image_tasks[task_id].update(kwargs)
+            _image_tasks[task_id]["updated_at"] = now_iso()
+
+    try:
+        _update(status="running", message="正在调用 Gemini API 生成首帧参考图...")
+        gen = GeminiImageGenerator(
+            api_key=req.api_key.strip() or None,
+            model=req.model.strip() or None,
+            aspect_ratio=req.aspect_ratio.strip() or None,
+            image_size=req.image_size.strip() or None,
+            output_dir=str(GENERATED_IMAGES_DIR),
+        )
+        res = gen.generate(
+            prompt=req.prompt,
+            per_second=req.per_second,
+            global_anchors=req.global_anchors,
+            extra_note=req.extra_note,
+            film_id=req.film_id,
+            shot_index=req.shot_index,
+        )
+        res["image_url"] = f"/generated-images/{res['file_name']}"
+        _update(
+            status="completed",
+            message="Gemini 参考图生成完成",
+            result=res,
+        )
+    except Exception as exc:  # noqa: BLE001
+        _update(status="failed", error=str(exc), message=f"生图失败: {exc}")
+
+
+@app.post("/api/media/generate-image")
+def start_gemini_image_task(req: GeminiImageGenerateRequest):
+    """优先以「逐秒拆解时间轴」作为最终提示词异步调用 Gemini API 生成首帧参考图（缺省时兼容回退 prompt）。"""
+    if not (req.per_second or "").strip() and not (req.prompt or "").strip():
+        raise HTTPException(status_code=400, detail="缺少用于生成的逐秒拆解时间轴或提示词内容。")
+    gen = GeminiImageGenerator(
+        api_key=req.api_key.strip() or None,
+        model=req.model.strip() or None,
+        aspect_ratio=req.aspect_ratio.strip() or None,
+        image_size=req.image_size.strip() or None,
+        output_dir=str(GENERATED_IMAGES_DIR),
+    )
+    try:
+        gen.validate()
+    except GeminiImageError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    task_id = uuid.uuid4().hex[:12]
+    with _image_tasks_lock:
+        _image_tasks[task_id] = {
+            "task_id": task_id,
+            "status": "pending",
+            "message": "已提交生图任务...",
+            "model": gen.model,
+            "aspect_ratio": gen.aspect_ratio,
+            "image_size": gen.image_size,
+            "created_at": now_iso(),
+            "updated_at": now_iso(),
+            "result": None,
+            "error": "",
+        }
+    threading.Thread(target=_run_gemini_image_task, args=(task_id, req), daemon=True).start()
+    return {"ok": True, "task_id": task_id, "model": gen.model}
+
+
+@app.get("/api/media/image-tasks/{task_id}")
+def get_gemini_image_task(task_id: str):
+    with _image_tasks_lock:
+        task = _image_tasks.get(task_id)
+        if not task:
+            raise HTTPException(status_code=404, detail="生图任务不存在。")
+        return dict(task)
+
+
+@app.get("/api/media/images")
+def list_generated_images(limit: int = Query(default=24, ge=1, le=60)):
+    """列出本地已通过 Gemini API 生成的参考图记录。"""
+    items = []
+    for f in sorted(GENERATED_IMAGES_DIR.glob("gen_*.*"), key=lambda x: x.stat().st_mtime, reverse=True)[:limit]:
+        if f.name.startswith(".") or f.stat().st_size <= 0:
+            continue
+        items.append(
+            {
+                "name": f.name,
+                "size_bytes": f.stat().st_size,
+                "url": f"/generated-images/{f.name}",
+            }
+        )
+    return {"ok": True, "images": items}
 
 
 if __name__ == "__main__":
