@@ -6,7 +6,7 @@
 - **`ffmpeg` 带精简请求头直连拉流一步抽帧（零 MP4 落盘）**：无需下载或上传本地 MP4。直接由 `ffmpeg` 携带精简 `Referer`/`User-Agent` 拉取适中码率视频流并通过 `image2pipe` 内存管道输出 MJPEG 帧，Python 在内存中完成镜头硬切检测与 **1fps 逐秒关键帧采样** 后仅将关键帧图片落盘，全程 0 字节 MP4 落盘。
 - **内置电影级逐秒拉片 ReAct 提示词模板**：遵循 LangChain `create_react_agent` 标准协议（零外网 Hub 依赖），内置「全局一致性锚点（Global Consistency Bible）→ 逐镜头 5+2 维度反推 → 逐秒拆解时间轴（Per-Second Breakdown）→ 中英文解耦 T2I 与按秒分段 I2V 提示词」专业规范，配套 `SafeReActOutputParser` 兼容各类推理模型与代理网关。
 - **配置完全隔离 + 暖色调极简前后端工作台**：所有模型名称、接口地址、API 密钥与接力目录均通过本地 `.env` 环境变量隔离管理（严禁硬编码入库）；原生支持 **API 直连模式** 与 **Muse OpenAI 兼容模式**，内置 FastAPI + 暖色调极简单页工作台（`server.py` + `web/index.html`），保留核心扫码登录、爬取、逐秒抽帧预览、提示词卡片复制与 **Tailscale Muse 文件接力推送** 能力。
-- **Tailscale Muse 文件接力下游生成闭环**：支持单镜头与全片提示词打包并原子写入 `inbox/req-<id>.json`，后台每 5 秒异步轮询 `outbox/res-<id>.json`（兼容 `archive/` 归档回执）与 `artifacts/<id>/` 回传成品（`shot_XX_t2i.png` / `shot_XX_i2v.mp4`），工作台直接内联渲染 Muse 回复与图片/视频预览。
+- **Tailscale Muse 文件接力 + Gemini API 首帧参考图生成**：支持通过 Tailscale 文件接力将单镜/全片提示词推送至 Muse 生成图片与视频（每 5 秒轮询回执与 `artifacts/<id>/` 成品预览）；同时支持通过官方 `google-genai` SDK 直连 Gemini API 按单镜 T2I 提示词生成首帧参考图并即时预览下载。
 
 ---
 
@@ -27,6 +27,7 @@ crawl-services/
 │   │   ├── douyin_crawler.py       # 爬虫 CSV 读取与扫码爬虫进程调度
 │   │   ├── video_frames.py         # ffmpeg 直连拉流内存管道 1fps 逐秒抽帧（零 MP4 落盘）
 │   │   ├── muse_relay.py           # Tailscale Muse 文件接力客户端（原子投递、回执轮询与成品安全预览）
+│   │   ├── gemini_image.py         # 官方 google-genai SDK 提示词生图模块（T2I 首帧参考图，全量环境变量隔离）
 │   │   └── utils.py                # 作品 ID 提取工具
 │   └── agent/                      # LangChain ReAct 多模态逐秒拉片拆解智能体层
 │       ├── prompts.py              # 内置 create_react_agent 逐秒拉片与 T2I/I2V 提示词模板
@@ -77,6 +78,7 @@ copy .env.example .env
 - **API 直连模式**：`LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`、`LLM_TEMPERATURE`
 - **Muse 兼容模式**：`MUSE_API_KEY`、`MUSE_BASE_URL`、`MUSE_MODEL`
 - **Tailscale Muse 文件接力（可选）**：`MUSE_RELAY_DIR`、`MUSE_RELAY_WORKSPACE_ROOT`、`MUSE_RELAY_SOURCE`、`MUSE_RELAY_ANSWER_LANGUAGE`
+- **Gemini API 提示词生图（可选）**：`GEMINI_API_KEY`、`GEMINI_IMAGE_MODEL`、`GEMINI_IMAGE_ASPECT_RATIO`、`GEMINI_IMAGE_SIZE`
 
 ### 3. 启动前后端工作台
 
