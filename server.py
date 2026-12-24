@@ -30,11 +30,14 @@ if str(ROOT_DIR) not in sys.path:
 
 from config import secrets  # noqa: E402
 from src.agent import AgentModelConfig, DouyinBreakdownAgent, ModelConfigError, validate_model_config  # noqa: E402
+from src.agent.breakdown_agent import AnalyzeCancelledError  # noqa: E402
 from src.domain.models import VideoItem, now_iso  # noqa: E402
 from src.sources import (  # noqa: E402
     DouyinCrawlerSource,
     GeminiImageError,
     GeminiImageGenerator,
+    GeminiVideoError,
+    GeminiVideoGenerator,
     MuseRelayClient,
     MuseRelayError,
     build_relay_prompt,
@@ -46,10 +49,11 @@ from src.sources import (  # noqa: E402
 DATA_DIR = ROOT_DIR / "data"
 EXTRACTED_FRAMES_DIR = DATA_DIR / "extracted_frames"
 GENERATED_IMAGES_DIR = DATA_DIR / "generated_images"
+GENERATED_VIDEOS_DIR = DATA_DIR / "generated_videos"
 REPORTS_DIR = DATA_DIR / "breakdown_reports"
 WEB_DIR = ROOT_DIR / "web"
 
-for d in (EXTRACTED_FRAMES_DIR, GENERATED_IMAGES_DIR, REPORTS_DIR, WEB_DIR):
+for d in (EXTRACTED_FRAMES_DIR, GENERATED_IMAGES_DIR, GENERATED_VIDEOS_DIR, REPORTS_DIR, WEB_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(title="抖音扫码采集与逐帧拉片工作台 API", version="2.0.0")
@@ -61,6 +65,7 @@ app.add_middleware(
 )
 app.mount("/frames", StaticFiles(directory=str(EXTRACTED_FRAMES_DIR)), name="frames")
 app.mount("/generated-images", StaticFiles(directory=str(GENERATED_IMAGES_DIR)), name="generated_images")
+app.mount("/generated-videos", StaticFiles(directory=str(GENERATED_VIDEOS_DIR)), name="generated_videos")
 
 _crawler_lock = threading.Lock()
 _crawler_state: Dict[str, Any] = {
@@ -75,9 +80,13 @@ _crawler_proc: Optional[subprocess.Popen] = None
 
 _tasks_lock = threading.Lock()
 _tasks: Dict[str, Dict[str, Any]] = {}
+_task_cancel_events: Dict[str, threading.Event] = {}
 
 _image_tasks_lock = threading.Lock()
 _image_tasks: Dict[str, Dict[str, Any]] = {}
+
+_video_tasks_lock = threading.Lock()
+_video_tasks: Dict[str, Dict[str, Any]] = {}
 
 
 def _to_frame_url(img_path: str) -> str:
@@ -86,6 +95,193 @@ def _to_frame_url(img_path: str) -> str:
         return "/frames/" + rel.as_posix()
     except Exception:
         return ""
+
+
+def _frame_url_exists(image_url: str) -> bool:
+    if not image_url or not image_url.startswith("/frames/"):
+        return False
+    rel = image_url[len("/frames/"):].lstrip("/")
+    try:
+        target = (EXTRACTED_FRAMES_DIR / rel).resolve()
+        target.relative_to(EXTRACTED_FRAMES_DIR.resolve())
+        return target.is_file() and target.stat().st_size > 0
+    except Exception:
+        return False
+
+
+def _sanitize_film_slug(raw: str, fallback: str = "film", max_len: int = 16) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9_-]+", "", str(raw or "")).strip("_-")
+    return cleaned[:max_len] if cleaned else fallback
+
+
+def _build_report_index_by_aweme() -> Dict[str, str]:
+    """扫描历史拆解报告目录，建立 aweme_id -> 最新报告文件名 索引（便于列表标记「已拆解」并秒开复用）。"""
+    index: Dict[str, str] = {}
+    for f in sorted(REPORTS_DIR.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True):
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+            aweme_id = str((data.get("video") or {}).get("aweme_id") or "").strip()
+            if aweme_id and aweme_id not in index:
+                index[aweme_id] = f.name
+        except Exception:
+            continue
+    return index
+
+
+def _find_generated_images_for_film(film_id: str) -> Dict[str, List[Dict[str, Any]]]:
+    """按 film_id 关联扫描本地已通过 Gemini API 生成的各镜头参考图（按时间倒序，key 为 1-based 镜号字符串）。"""
+    slug = _sanitize_film_slug(film_id, fallback="", max_len=16)
+    if not slug:
+        return {}
+    pattern = re.compile(rf"^gen_{re.escape(slug)}_shot(\d+)_(\d{{8}}_\d{{6}})_[0-9a-f]+\.(png|jpg|jpeg|webp)$", re.I)
+    grouped: Dict[str, List[Dict[str, Any]]] = {}
+    for f in sorted(GENERATED_IMAGES_DIR.glob(f"gen_{slug}_shot*.*"), key=lambda x: x.stat().st_mtime, reverse=True):
+        if f.name.startswith(".") or not f.is_file() or f.stat().st_size <= 0:
+            continue
+        m = pattern.match(f.name)
+        if not m:
+            continue
+        shot_no = str(int(m.group(1)))
+        ts_raw = m.group(2)
+        created_at = f"{ts_raw[0:4]}-{ts_raw[4:6]}-{ts_raw[6:8]} {ts_raw[9:11]}:{ts_raw[11:13]}:{ts_raw[13:15]}"
+        grouped.setdefault(shot_no, []).append(
+            {
+                "file_name": f.name,
+                "image_url": f"/generated-images/{f.name}",
+                "size_bytes": f.stat().st_size,
+                "created_at": created_at,
+            }
+        )
+    return grouped
+
+
+def _find_generated_videos_for_film(film_id: str) -> Dict[str, List[Dict[str, Any]]]:
+    """按 film_id 关联扫描本地已通过多模态视频 API 生成的各镜头 MP4（按时间倒序）。"""
+    slug = _sanitize_film_slug(film_id, fallback="", max_len=16)
+    if not slug:
+        return {}
+    pattern = re.compile(rf"^vid_{re.escape(slug)}_shot(\d+)_(\d{{8}}_\d{{6}})_[0-9a-f]+\.mp4$", re.I)
+    grouped: Dict[str, List[Dict[str, Any]]] = {}
+    for f in sorted(GENERATED_VIDEOS_DIR.glob(f"vid_{slug}_shot*.mp4"), key=lambda x: x.stat().st_mtime, reverse=True):
+        if f.name.startswith(".") or not f.is_file() or f.stat().st_size <= 0:
+            continue
+        m = pattern.match(f.name)
+        if not m:
+            continue
+        shot_no = str(int(m.group(1)))
+        ts_raw = m.group(2)
+        created_at = f"{ts_raw[0:4]}-{ts_raw[4:6]}-{ts_raw[6:8]} {ts_raw[9:11]}:{ts_raw[11:13]}:{ts_raw[13:15]}"
+        grouped.setdefault(shot_no, []).append(
+            {
+                "file_name": f.name,
+                "video_url": f"/generated-videos/{f.name}",
+                "size_bytes": f.stat().st_size,
+                "created_at": created_at,
+            }
+        )
+    return grouped
+
+
+def _resolve_generated_image_file(file_name: str) -> Optional[Path]:
+    """安全解析 data/generated_images/ 下的本地参考图文件，严格拦截路径穿越。"""
+    raw = (file_name or "").strip()
+    if not raw:
+        return None
+    safe = os.path.basename(raw)
+    if safe != raw or safe.startswith("."):
+        return None
+    base = GENERATED_IMAGES_DIR.resolve()
+    cand = (base / safe).resolve()
+    try:
+        cand.relative_to(base)
+    except ValueError:
+        return None
+    return cand if (cand.is_file() and cand.stat().st_size > 0) else None
+
+
+def _restore_shots_preview_for_report(report_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """还原历史报告的关键帧胶片条：优先读报告内持久化的 shots_preview，兼容旧报告从 steps 轨迹重建。"""
+    saved = report_data.get("shots_preview")
+    if isinstance(saved, dict) and saved.get("shots"):
+        valid_shots: List[Dict[str, Any]] = []
+        for s in saved.get("shots", []):
+            valid_frames = []
+            for fr in s.get("frames", []):
+                url = str(fr.get("image_url") or "")
+                if not url and fr.get("image_path"):
+                    url = _to_frame_url(str(fr.get("image_path")))
+                if _frame_url_exists(url):
+                    valid_frames.append(
+                        {
+                            "stage": fr.get("stage", ""),
+                            "timestamp_sec": fr.get("timestamp_sec", 0),
+                            "image_url": url,
+                        }
+                    )
+            if valid_frames:
+                valid_shots.append(
+                    {
+                        "shot_id": s.get("shot_id"),
+                        "time_range": s.get("time_range", ""),
+                        "duration_sec": s.get("duration_sec", 0),
+                        "frames": valid_frames,
+                    }
+                )
+        if valid_shots:
+            return {
+                "ok": True,
+                "shot_count": len(valid_shots),
+                "video": saved.get("video", {}),
+                "shots": valid_shots,
+            }
+
+    # 兼容旧报告：从 inspect_shot_frames 推理轨迹中提取历史抽帧路径重建胶片条
+    rebuilt_shots: List[Dict[str, Any]] = []
+    seen_shot_ids = set()
+    for step in report_data.get("steps") or []:
+        if step.get("tool") != "inspect_shot_frames":
+            continue
+        try:
+            inp = json.loads(step.get("tool_input") or "{}")
+        except Exception:
+            continue
+        shot_id = inp.get("shot_id")
+        if shot_id in seen_shot_ids:
+            continue
+        valid_frames = []
+        for idx_f, fr in enumerate(inp.get("frame_paths") or []):
+            if isinstance(fr, dict):
+                raw_path = str(fr.get("image_path") or "")
+                stage = fr.get("stage", "")
+                ts_sec = fr.get("timestamp_sec", 0)
+            elif isinstance(fr, str):
+                raw_path = fr
+                stage = f"帧 {idx_f + 1}"
+                ts_sec = idx_f
+            else:
+                continue
+            url = _to_frame_url(raw_path)
+            if _frame_url_exists(url):
+                valid_frames.append(
+                    {
+                        "stage": stage,
+                        "timestamp_sec": ts_sec,
+                        "image_url": url,
+                    }
+                )
+        if valid_frames:
+            seen_shot_ids.add(shot_id)
+            rebuilt_shots.append(
+                {
+                    "shot_id": shot_id or (len(rebuilt_shots) + 1),
+                    "time_range": inp.get("time_range", ""),
+                    "duration_sec": "",
+                    "frames": valid_frames,
+                }
+            )
+    if rebuilt_shots:
+        return {"ok": True, "shot_count": len(rebuilt_shots), "video": {}, "shots": rebuilt_shots}
+    return None
 
 
 def _parse_shot_prompts_from_markdown(markdown_text: str) -> List[Dict[str, str]]:
@@ -111,7 +307,7 @@ def _parse_shot_prompts_from_markdown(markdown_text: str) -> List[Dict[str, str]
 
         def _extract_per_second() -> str:
             m = re.search(
-                r"-\s*\*\*逐秒拆解时间轴(?:（Per-Second Breakdown）)?\*\*[：:]\s*\r?\n"
+                r"-\s*\*\*(?:逐秒拆解时间轴|视频生成导演脚本)(?:（[^）]*）)?\*\*[：:]\s*\r?\n"
                 r"([\s\S]*?)(?=\r?\n-\s*\*\*(?:剪辑与视听备注|首帧生图提示词|图生视频动态词)|\r?\n###|\r?\n---|\Z)",
                 sec,
             )
@@ -160,6 +356,7 @@ class MuseRelayPushRequest(BaseModel):
     scope: str = Field(default="shot", description="shot | full")
     film_id: str = ""
     video_title: str = ""
+    aspect_ratio: str = ""
     global_anchors: str = ""
     shot: Optional[Dict[str, Any]] = None
     shot_index: int = 1
@@ -168,6 +365,7 @@ class MuseRelayPushRequest(BaseModel):
     extra_note: str = ""
     answer_language: str = ""
     custom_prompt: str = ""
+    first_frame_file: str = ""
 
 
 class GeminiImageGenerateRequest(BaseModel):
@@ -179,6 +377,20 @@ class GeminiImageGenerateRequest(BaseModel):
     shot_index: int = 1
     aspect_ratio: str = ""
     image_size: str = ""
+    api_key: str = ""
+    model: str = ""
+
+
+class GeminiVideoGenerateRequest(BaseModel):
+    prompt: str = ""
+    global_anchors: str = ""
+    extra_note: str = ""
+    film_id: str = ""
+    shot_index: int = 1
+    first_frame_file: str = ""
+    aspect_ratio: str = ""
+    resolution: str = ""
+    duration_sec: int = 5
     api_key: str = ""
     model: str = ""
 
@@ -201,8 +413,10 @@ def get_config():
     """仅返回脱敏后的配置就绪状态与模型展示名称，绝不向前端暴露 API Key、Cookies、底层接口地址或本机路径。"""
     relay = MuseRelayClient()
     gem = GeminiImageGenerator(output_dir=str(GENERATED_IMAGES_DIR))
+    gem_vid = GeminiVideoGenerator(output_dir=str(GENERATED_VIDEOS_DIR))
     return {
         "default_mode": secrets.AGENT_MODE,
+        "video_channel_default": "muse" if secrets.VIDEO_CHANNEL_DEFAULT == "muse" else "api",
         "api": {
             "configured": bool(secrets.LLM_API_KEY and secrets.LLM_BASE_URL and secrets.LLM_MODEL),
             "base_url_configured": bool(secrets.LLM_BASE_URL),
@@ -223,6 +437,12 @@ def get_config():
             "model": secrets.GEMINI_IMAGE_MODEL,
             "aspect_ratio": secrets.GEMINI_IMAGE_ASPECT_RATIO,
             "image_size": secrets.GEMINI_IMAGE_SIZE,
+        },
+        "gemini_video": {
+            "configured": gem_vid.configured,
+            "model": secrets.GEMINI_VIDEO_MODEL,
+            "resolution": gem_vid.resolution,
+            "duration_sec": gem_vid.duration_sec,
         },
     }
 
@@ -341,6 +561,7 @@ def get_csv_videos(csv_path: str = Query(default=""), keyword: str = Query(defau
         kw = keyword.strip().lower()
         videos = [v for v in videos if kw in v.title.lower() or kw in v.tags.lower() or kw in v.aweme_id.lower()]
     videos.sort(key=lambda item: item.heat, reverse=True)
+    report_index = _build_report_index_by_aweme()
     return {
         "ok": True,
         "csv_file": target,
@@ -355,6 +576,8 @@ def get_csv_videos(csv_path: str = Query(default=""), keyword: str = Query(defau
                 "video_url": v.video_url,
                 "play_url": v.play_url,
                 "source": v.source,
+                "has_report": bool(v.aweme_id and v.aweme_id in report_index),
+                "report_file": report_index.get(v.aweme_id, ""),
             }
             for v in videos[: max(1, min(100, limit))]
         ],
@@ -379,13 +602,19 @@ def _build_model_cfg(req: AnalyzeRequest) -> AgentModelConfig:
     )
 
 
-def _run_analyze_task(task_id: str, req: AnalyzeRequest):
+def _run_analyze_task(task_id: str, req: AnalyzeRequest, cancel_event: threading.Event):
     def _update(**kwargs):
         with _tasks_lock:
-            _tasks[task_id].update(kwargs)
-            _tasks[task_id]["updated_at"] = now_iso()
+            if task_id in _tasks:
+                _tasks[task_id].update(kwargs)
+                _tasks[task_id]["updated_at"] = now_iso()
+
+    def _is_cancelled() -> bool:
+        return cancel_event.is_set()
 
     try:
+        if _is_cancelled():
+            raise AnalyzeCancelledError("拆解任务已手动取消。")
         _update(status="running", message="正在初始化拆解智能体...")
         cfg = _build_model_cfg(req)
         agent = DouyinBreakdownAgent(config=cfg, max_iterations=max(4, min(30, req.max_iterations)), verbose=False)
@@ -404,6 +633,8 @@ def _run_analyze_task(task_id: str, req: AnalyzeRequest):
                 source="douyin_crawler",
             )
 
+        if _is_cancelled():
+            raise AnalyzeCancelledError("拆解任务已手动取消。")
         _update(message=f"正在通过 ffmpeg 直连拉流抽帧（作品 {item.aweme_id}，不下载 MP4）...")
         shots_preview = extract_douyin_stream_shots(
             aweme_id=item.aweme_id,
@@ -411,6 +642,8 @@ def _run_analyze_task(task_id: str, req: AnalyzeRequest):
             play_url=item.play_url,
             max_shots=12,
         )
+        if _is_cancelled():
+            raise AnalyzeCancelledError("拆解任务已手动取消。")
         if not shots_preview.get("ok") or not shots_preview.get("shots"):
             raise RuntimeError(
                 f"流式抽帧失败（已终止，绝不靠标题盲猜）：{shots_preview.get('error', '未知错误')}"
@@ -428,11 +661,18 @@ def _run_analyze_task(task_id: str, req: AnalyzeRequest):
             shots_preview,
             focus=req.focus,
             video_item=item,
-            progress_callback=lambda msg: _update(message=msg),
+            progress_callback=lambda msg: (None if _is_cancelled() else _update(message=msg)),
+            cancel_event=cancel_event,
         )
-        saved_paths = DouyinBreakdownAgent.save_report(result) if req.save else {}
+        if _is_cancelled():
+            raise AnalyzeCancelledError("拆解任务已手动取消。")
+
+        saved_paths = DouyinBreakdownAgent.save_report(result, shots_preview=shots_preview) if req.save else {}
         shot_cards = _parse_shot_prompts_from_markdown(result.final_answer)
         global_anchors = extract_global_anchors_from_markdown(result.final_answer)
+        generated_images_by_shot = _find_generated_images_for_film(item.aweme_id)
+        generated_videos_by_shot = _find_generated_videos_for_film(item.aweme_id)
+        muse_artifacts_by_shot = MuseRelayClient().find_artifacts_for_film(item.aweme_id)
 
         _update(
             status="completed",
@@ -442,9 +682,20 @@ def _run_analyze_task(task_id: str, req: AnalyzeRequest):
             shot_cards=shot_cards,
             global_anchors=global_anchors,
             shots_preview=shots_preview,
+            generated_images_by_shot=generated_images_by_shot,
+            generated_videos_by_shot=generated_videos_by_shot,
+            muse_artifacts_by_shot=muse_artifacts_by_shot,
         )
+    except AnalyzeCancelledError:
+        _update(status="cancelled", error="", message="拆解任务已取消")
     except Exception as exc:
-        _update(status="failed", error=str(exc), message=f"拆解失败: {exc}")
+        if _is_cancelled():
+            _update(status="cancelled", error="", message="拆解任务已取消")
+        else:
+            _update(status="failed", error=str(exc), message=f"拆解失败: {exc}")
+    finally:
+        with _tasks_lock:
+            _task_cancel_events.pop(task_id, None)
 
 
 @app.post("/api/agent/analyze")
@@ -456,7 +707,9 @@ def start_analyze_task(req: AnalyzeRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     task_id = uuid.uuid4().hex[:12]
+    cancel_event = threading.Event()
     with _tasks_lock:
+        _task_cancel_events[task_id] = cancel_event
         _tasks[task_id] = {
             "task_id": task_id,
             "status": "pending",
@@ -468,10 +721,28 @@ def start_analyze_task(req: AnalyzeRequest):
             "saved_paths": {},
             "shot_cards": [],
             "shots_preview": None,
+            "generated_images_by_shot": {},
             "error": "",
         }
-    threading.Thread(target=_run_analyze_task, args=(task_id, req), daemon=True).start()
+    threading.Thread(target=_run_analyze_task, args=(task_id, req, cancel_event), daemon=True).start()
     return {"ok": True, "task_id": task_id}
+
+
+@app.post("/api/agent/tasks/{task_id}/cancel")
+def cancel_analyze_task(task_id: str):
+    """手动取消正在进行的拆解任务，及时中断后续并发看帧与汇总。"""
+    with _tasks_lock:
+        task = _tasks.get(task_id)
+        if not task:
+            raise HTTPException(status_code=404, detail="任务不存在。")
+        ev = _task_cancel_events.get(task_id)
+        if ev is not None:
+            ev.set()
+        if task.get("status") in ("pending", "running"):
+            task["status"] = "cancelled"
+            task["message"] = "拆解任务已取消"
+            task["updated_at"] = now_iso()
+        return {"ok": True, "task_id": task_id, "status": task.get("status")}
 
 
 @app.get("/api/agent/tasks/{task_id}")
@@ -511,11 +782,16 @@ def get_report_detail(file_name: str):
         raise HTTPException(status_code=404, detail="报告不存在。")
     data = json.loads(target.read_text(encoding="utf-8"))
     final_answer = data.get("final_answer", "")
+    film_id = str((data.get("video") or {}).get("aweme_id") or target.stem)
     return {
         "ok": True,
         "report": data,
         "shot_cards": _parse_shot_prompts_from_markdown(final_answer),
         "global_anchors": extract_global_anchors_from_markdown(final_answer),
+        "shots_preview": _restore_shots_preview_for_report(data),
+        "generated_images_by_shot": _find_generated_images_for_film(film_id),
+        "generated_videos_by_shot": _find_generated_videos_for_film(film_id),
+        "muse_artifacts_by_shot": MuseRelayClient().find_artifacts_for_film(film_id),
     }
 
 
@@ -550,15 +826,33 @@ def push_to_muse_relay(req: MuseRelayPushRequest):
             prev_shot_title=req.prev_shot_title,
             extra_note=req.extra_note,
             req_id=req_id,
+            aspect_ratio=req.aspect_ratio,
         )
+        attachments: List[str] = []
+        if req.first_frame_file.strip():
+            ff_path = _resolve_generated_image_file(req.first_frame_file)
+            if ff_path is not None:
+                attachments.append(str(ff_path))
         res = relay.submit_request(
             prompt=prompt_text,
             req_id=req_id,
             answer_language=req.answer_language or None,
+            attachment_paths=attachments or None,
         )
         res["scope"] = scope
         res["shot_index"] = req.shot_index
+        res["prompt_text"] = prompt_text
         return res
+    except MuseRelayError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/muse-relay/cancel/{req_id}")
+def cancel_muse_relay_request(req_id: str):
+    """安全移出并归档 inbox/ 中滞留的接力请求。"""
+    try:
+        relay = MuseRelayClient()
+        return relay.cancel_queued_request(req_id)
     except MuseRelayError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -690,6 +984,119 @@ def list_generated_images(limit: int = Query(default=24, ge=1, le=60)):
             }
         )
     return {"ok": True, "images": items}
+
+
+def _run_gemini_video_task(task_id: str, req: GeminiVideoGenerateRequest, first_frame_path: Optional[str]):
+    def _update(**kwargs):
+        with _video_tasks_lock:
+            if task_id in _video_tasks:
+                _video_tasks[task_id].update(kwargs)
+                _video_tasks[task_id]["updated_at"] = now_iso()
+
+    try:
+        mode_label = "首帧图生视频（I2V）" if first_frame_path else "导演脚本文生视频（T2V）"
+        _update(status="running", message=f"正在调用多模态视频 API 执行{mode_label}（约 1~3 分钟）...")
+        gen = GeminiVideoGenerator(
+            api_key=req.api_key.strip() or None,
+            model=req.model.strip() or None,
+            aspect_ratio=req.aspect_ratio.strip() or None,
+            resolution=req.resolution.strip() or None,
+            duration_sec=req.duration_sec,
+            output_dir=str(GENERATED_VIDEOS_DIR),
+        )
+        res = gen.generate(
+            prompt=req.prompt,
+            global_anchors=req.global_anchors,
+            extra_note=req.extra_note,
+            first_frame_path=first_frame_path,
+            film_id=req.film_id,
+            shot_index=req.shot_index,
+        )
+        res["video_url"] = f"/generated-videos/{res['file_name']}"
+        _update(
+            status="completed",
+            message="多模态视频生成完成",
+            result=res,
+        )
+    except Exception as exc:  # noqa: BLE001
+        _update(status="failed", error=str(exc), message=f"视频生成失败: {exc}")
+
+
+@app.post("/api/media/generate-video")
+def start_gemini_video_task(req: GeminiVideoGenerateRequest):
+    """通过官方多模态视频 API 异步生成镜头视频（自动优先结合本镜定稿首帧参考图 + 编导运镜脚本）。"""
+    if not (req.prompt or "").strip():
+        raise HTTPException(status_code=400, detail="缺少用于视频生成的导演运镜脚本内容。")
+
+    ff_path_obj = _resolve_generated_image_file(req.first_frame_file) if req.first_frame_file.strip() else None
+    gen = GeminiVideoGenerator(
+        api_key=req.api_key.strip() or None,
+        model=req.model.strip() or None,
+        aspect_ratio=req.aspect_ratio.strip() or None,
+        resolution=req.resolution.strip() or None,
+        duration_sec=req.duration_sec,
+        output_dir=str(GENERATED_VIDEOS_DIR),
+    )
+    try:
+        gen.validate()
+    except GeminiVideoError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    task_id = uuid.uuid4().hex[:12]
+    with _video_tasks_lock:
+        _video_tasks[task_id] = {
+            "task_id": task_id,
+            "status": "pending",
+            "message": "已提交多模态视频生成任务...",
+            "model": gen.model,
+            "aspect_ratio": gen.aspect_ratio,
+            "resolution": gen.resolution,
+            "duration_sec": gen.duration_sec,
+            "first_frame_used": ff_path_obj.name if ff_path_obj else "",
+            "created_at": now_iso(),
+            "updated_at": now_iso(),
+            "result": None,
+            "error": "",
+        }
+    threading.Thread(
+        target=_run_gemini_video_task,
+        args=(task_id, req, str(ff_path_obj) if ff_path_obj else None),
+        daemon=True,
+    ).start()
+    return {
+        "ok": True,
+        "task_id": task_id,
+        "model": gen.model,
+        "resolution": gen.resolution,
+        "duration_sec": gen.duration_sec,
+        "first_frame_used": ff_path_obj.name if ff_path_obj else "",
+    }
+
+
+@app.get("/api/media/video-tasks/{task_id}")
+def get_gemini_video_task(task_id: str):
+    with _video_tasks_lock:
+        task = _video_tasks.get(task_id)
+        if not task:
+            raise HTTPException(status_code=404, detail="视频生成任务不存在。")
+        return dict(task)
+
+
+@app.get("/api/media/videos")
+def list_generated_videos(limit: int = Query(default=24, ge=1, le=60)):
+    """列出本地已通过多模态视频 API 生成的 MP4 视频。"""
+    items = []
+    for f in sorted(GENERATED_VIDEOS_DIR.glob("vid_*.mp4"), key=lambda x: x.stat().st_mtime, reverse=True)[:limit]:
+        if f.name.startswith(".") or f.stat().st_size <= 0:
+            continue
+        items.append(
+            {
+                "name": f.name,
+                "size_bytes": f.stat().st_size,
+                "url": f"/generated-videos/{f.name}",
+            }
+        )
+    return {"ok": True, "videos": items}
 
 
 if __name__ == "__main__":
