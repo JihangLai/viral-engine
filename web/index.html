@@ -620,6 +620,48 @@
       white-space: nowrap;
     }
 
+    .card-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .btn-warm {
+      border: 1px solid #d9b897;
+      background: #fff4e6;
+      color: #8f4719;
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .btn-warm:hover {
+      background: #fde8cf;
+      border-color: var(--terracotta);
+    }
+
+    .gemini-preview {
+      margin-top: 10px;
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      flex-wrap: wrap;
+    }
+
+    .gemini-preview img {
+      width: 170px;
+      max-height: 302px;
+      object-fit: cover;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #f2e8da;
+      display: block;
+    }
+
     .status-actions {
       display: inline-flex;
       align-items: center;
@@ -755,6 +797,31 @@
       <div>
         <label>模型名称（可选覆盖）</label>
         <input id="overrideModel" type="text" placeholder="默认读取本地 .env" oninput="refreshModelChip()" />
+      </div>
+      <div>
+        <label>Gemini 生图 Key（留空读 .env）</label>
+        <input id="overrideGeminiKey" type="password" placeholder="Google AI Studio API Key" />
+      </div>
+      <div>
+        <label>Gemini 生图模型（可选覆盖）</label>
+        <input id="overrideGeminiModel" type="text" placeholder="默认读取本地 .env" />
+      </div>
+      <div>
+        <label>生图画幅比例</label>
+        <select id="geminiAspectRatio">
+          <option value="9:16">9:16 竖屏（默认）</option>
+          <option value="16:9">16:9 横屏</option>
+          <option value="3:4">3:4 竖图</option>
+          <option value="1:1">1:1 方图</option>
+        </select>
+      </div>
+      <div>
+        <label>生图分辨率</label>
+        <select id="geminiImageSize">
+          <option value="1K">1K（默认/省费用）</option>
+          <option value="2K">2K 高清</option>
+          <option value="4K">4K 超清</option>
+        </select>
       </div>
     </div>
   </div>
@@ -926,6 +993,14 @@
       const res = await fetch("/api/config");
       defaultCfg = await res.json();
       document.getElementById("globalMode").value = defaultCfg.default_mode === "muse" ? "muse" : "api";
+      if (defaultCfg.gemini_image) {
+        if (defaultCfg.gemini_image.aspect_ratio) {
+          document.getElementById("geminiAspectRatio").value = defaultCfg.gemini_image.aspect_ratio;
+        }
+        if (defaultCfg.gemini_image.image_size) {
+          document.getElementById("geminiImageSize").value = defaultCfg.gemini_image.image_size;
+        }
+      }
       refreshModelChip();
     }
 
@@ -1126,12 +1201,15 @@
         <div class="prompt-card">
           <div class="prompt-card-head">
             <div class="prompt-card-title">${esc(c.title)}</div>
-            <button class="btn-primary" style="padding:5px 12px;font-size:12px;" onclick="pushShotToMuse(${idx})">推送本镜到 Muse</button>
+            <div class="card-actions">
+              <button class="btn-warm" onclick="generateGeminiImageForShot(${idx})">Gemini 生图</button>
+              <button class="btn-primary" style="padding:5px 12px;font-size:12px;" onclick="pushShotToMuse(${idx})">推送本镜到 Muse</button>
+            </div>
           </div>
           ${c.per_second ? `
             <div class="prompt-box" style="background:#fffaf2;border-color:#e5cfb6;">
               <div class="prompt-box-head">
-                <span>逐秒拆解时间轴（Per-Second）</span>
+                <span>逐秒拆解时间轴（最终视频生成提示词 · 传给 Muse）</span>
                 <button class="btn-soft" onclick='copyText(${JSON.stringify(c.per_second)}, "已复制逐秒拆解时间轴")'>复制</button>
               </div>
               <pre>${esc(c.per_second)}</pre>
@@ -1140,8 +1218,8 @@
           ${c.t2i_en ? `
             <div class="prompt-box">
               <div class="prompt-box-head">
-                <span>首帧生图词（T2I · 英文）</span>
-                <button class="btn-soft" onclick='copyText(${JSON.stringify(c.t2i_en_no_ar)}, "已复制 T2I 英文词")'>复制</button>
+                <span>首帧生图提示词（T2I · 英文 · 供 Gemini 生图）</span>
+                <button class="btn-soft" onclick='copyText(${JSON.stringify(c.t2i_en_no_ar)}, "已复制首帧生图英文词")'>复制</button>
               </div>
               <pre>${esc(c.t2i_en)}</pre>
             </div>
@@ -1149,33 +1227,111 @@
           ${c.t2i_zh ? `
             <div class="prompt-box">
               <div class="prompt-box-head">
-                <span>首帧生图词（T2I · 中文）</span>
-                <button class="btn-soft" onclick='copyText(${JSON.stringify(c.t2i_zh)}, "已复制 T2I 中文词")'>复制</button>
+                <span>首帧生图提示词（T2I · 中文）</span>
+                <button class="btn-soft" onclick='copyText(${JSON.stringify(c.t2i_zh)}, "已复制首帧生图中文词")'>复制</button>
               </div>
               <pre>${esc(c.t2i_zh)}</pre>
             </div>
           ` : ""}
-          ${c.i2v_en ? `
-            <div class="prompt-box">
-              <div class="prompt-box-head">
-                <span>逐秒图生视频动态词（I2V · 英文）</span>
-                <button class="btn-soft" onclick='copyText(${JSON.stringify(c.i2v_en)}, "已复制 I2V 英文词")'>复制</button>
-              </div>
-              <pre>${esc(c.i2v_en)}</pre>
-            </div>
-          ` : ""}
-          ${c.i2v_zh ? `
-            <div class="prompt-box">
-              <div class="prompt-box-head">
-                <span>逐秒图生视频动态词（I2V · 中文）</span>
-                <button class="btn-soft" onclick='copyText(${JSON.stringify(c.i2v_zh)}, "已复制 I2V 中文词")'>复制</button>
-              </div>
-              <pre>${esc(c.i2v_zh)}</pre>
-            </div>
-          ` : ""}
+          <div id="gemini-img-shot-${idx}" style="display:none;"></div>
           <div id="relay-shot-${idx}" style="display:none;"></div>
         </div>
       `).join("");
+    }
+
+    /* ==================== Gemini API 首帧参考图生成（优先使用首帧生图提示词 T2I） ==================== */
+    async function generateGeminiImageForShot(shotIdx) {
+      const shot = currentShotCards[shotIdx];
+      if (!shot) return toast("未找到该镜头提示词");
+      const t2iPrompt = (shot.t2i_en_no_ar || shot.t2i_en || shot.t2i_zh || "").trim();
+      const perSecondText = (shot.per_second || "").trim();
+      if (!t2iPrompt && !perSecondText) return toast("当前镜头缺少首帧生图提示词与逐秒拆解时间轴");
+
+      const container = document.getElementById(`gemini-img-shot-${shotIdx}`);
+      container.style.display = "block";
+      container.innerHTML = `
+        <div class="relay-box">
+          <div class="relay-box-head">
+            <span>第 ${shotIdx + 1} 镜 · 正在按首帧生图提示词调用 Gemini API 生成参考图...</span>
+            <span class="relay-id">首帧参考图生成中</span>
+          </div>
+        </div>
+      `;
+
+      try {
+        const res = await fetch("/api/media/generate-image", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            prompt: t2iPrompt,
+            per_second: t2iPrompt ? "" : perSecondText,
+            global_anchors: currentGlobalAnchors,
+            film_id: currentVideoMeta.film_id,
+            shot_index: shotIdx + 1,
+            aspect_ratio: document.getElementById("geminiAspectRatio").value,
+            image_size: document.getElementById("geminiImageSize").value,
+            api_key: document.getElementById("overrideGeminiKey").value.trim(),
+            model: document.getElementById("overrideGeminiModel").value.trim(),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          container.innerHTML = `
+            <div class="relay-box failed">
+              <div class="relay-box-head"><span>第 ${shotIdx + 1} 镜 Gemini 生图失败</span></div>
+              <pre class="relay-answer">${esc(data.detail || "启动生图任务失败")}</pre>
+            </div>
+          `;
+          return toast(data.detail || "生图失败");
+        }
+
+        const taskId = data.task_id;
+        toast(`已提交第 ${shotIdx + 1} 镜 Gemini 生图任务`);
+        const timer = setInterval(async () => {
+          try {
+            const tr = await fetch(`/api/media/image-tasks/${encodeURIComponent(taskId)}`);
+            const td = await tr.json();
+            if (td.status === "pending" || td.status === "running") return;
+            clearInterval(timer);
+            if (td.status === "failed") {
+              container.innerHTML = `
+                <div class="relay-box failed">
+                  <div class="relay-box-head"><span>第 ${shotIdx + 1} 镜 Gemini 生图失败</span></div>
+                  <pre class="relay-answer">${esc(td.error || td.message || "未知错误")}</pre>
+                </div>
+              `;
+              return toast("Gemini 生图失败");
+            }
+            const r = td.result || {};
+            container.innerHTML = `
+              <div class="relay-box completed">
+                <div class="relay-box-head">
+                  <span>第 ${shotIdx + 1} 镜 · Gemini 首帧参考图已生成（${esc(r.model || "")} · ${esc(r.aspect_ratio || "")} ${esc(r.image_size || "")}）</span>
+                  <span class="relay-id">${esc(r.file_name || "")}</span>
+                </div>
+                <div class="gemini-preview">
+                  <img src="${esc(r.image_url)}" alt="${esc(r.file_name || "Gemini 参考图")}" />
+                  <div style="display:flex;flex-direction:column;gap:8px;min-width:140px;">
+                    <a class="btn-soft" style="text-align:center;text-decoration:none;" href="${esc(r.image_url)}" target="_blank">新标签查看原图</a>
+                    <a class="btn-soft" style="text-align:center;text-decoration:none;" href="${esc(r.image_url)}" download="${esc(r.file_name || "reference.png")}">下载参考图</a>
+                    <div style="font-size:11.5px;color:var(--ink-faint);">文件大小：${Math.round((r.size_bytes || 0) / 1024)} KB</div>
+                  </div>
+                </div>
+              </div>
+            `;
+            toast(`第 ${shotIdx + 1} 镜 Gemini 参考图生成完成`);
+          } catch (e) {
+            // 临时网络抖动继续轮询
+          }
+        }, 2000);
+      } catch (err) {
+        container.innerHTML = `
+          <div class="relay-box failed">
+            <div class="relay-box-head"><span>第 ${shotIdx + 1} 镜 Gemini 生图异常</span></div>
+            <pre class="relay-answer">${esc(err.message)}</pre>
+          </div>
+        `;
+      }
     }
 
     /* ==================== Tailscale Muse 文件接力推送与异步轮询 ==================== */
