@@ -143,10 +143,34 @@
       border: 1px solid var(--border);
       border-radius: var(--radius-md);
       padding: 16px 18px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .drawer-primary-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+    }
+
+    .drawer-adv {
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px dashed var(--border);
+    }
+
+    .drawer-adv summary {
+      font-size: 12px;
+      color: var(--ink-soft);
+      cursor: pointer;
+      user-select: none;
+      font-weight: 600;
+    }
+
+    .drawer-adv-grid {
+      margin-top: 10px;
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
       gap: 12px;
-      box-shadow: var(--shadow-sm);
     }
 
     /* 主容器：左右非对称工作台 */
@@ -644,6 +668,153 @@
       border-color: var(--terracotta);
     }
 
+    button:disabled {
+      opacity: 0.58;
+      cursor: not-allowed;
+      pointer-events: none;
+    }
+
+    .done-badge {
+      display: inline-block;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--sage);
+      background: var(--sage-soft);
+      border: 1px solid #c6e0cf;
+    }
+
+    .video-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .btn-ghost-xs {
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--ink-soft);
+      padding: 4px 8px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+
+    .btn-ghost-xs:hover {
+      border-color: var(--terracotta);
+      color: var(--terracotta);
+      background: #fff9f2;
+    }
+
+    .lang-pills {
+      display: inline-flex;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .lang-pill {
+      border: none;
+      background: transparent;
+      color: var(--ink-soft);
+      padding: 2px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    .lang-pill.active {
+      background: var(--surface);
+      color: var(--terracotta);
+      box-shadow: 0 1px 3px rgba(96, 62, 34, 0.1);
+    }
+
+    .prompt-editor {
+      width: 100%;
+      box-sizing: border-box;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      background: transparent;
+      padding: 6px 8px;
+      margin: 0;
+      font-family: var(--sans);
+      font-size: 12.5px;
+      line-height: 1.62;
+      color: var(--ink);
+      resize: vertical;
+      min-height: 76px;
+      overflow-y: hidden;
+      transition: border-color 0.16s ease, background 0.16s ease;
+    }
+
+    .prompt-editor:hover {
+      border-color: #e6d5c3;
+      background: rgba(255, 255, 255, 0.55);
+    }
+
+    .prompt-editor:focus {
+      outline: none;
+      border-color: var(--terracotta);
+      background: #ffffff;
+    }
+
+    .gemini-history-links {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px dashed rgba(130, 90, 56, 0.2);
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+      font-size: 11.5px;
+      color: var(--ink-soft);
+    }
+
+    .gemini-history-links a {
+      color: var(--terracotta);
+      text-decoration: none;
+      background: rgba(255, 255, 255, 0.7);
+      border: 1px solid var(--border);
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+
+    .gemini-history-links a:hover {
+      border-color: var(--terracotta);
+    }
+
+    .video-preview {
+      margin-top: 10px;
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      flex-wrap: wrap;
+    }
+
+    .video-preview video {
+      width: 240px;
+      max-height: 320px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #221a14;
+      display: block;
+    }
+
+    .relay-fallback-bar {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px dashed rgba(180, 62, 48, 0.28);
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+
     .gemini-preview {
       margin-top: 10px;
       display: flex;
@@ -770,59 +941,89 @@
         <span>扫码采集 · 流式抽帧 · 逐帧拆解与提示词逆推</span>
       </div>
     </div>
-    <div class="model-chip" id="modelChip" onclick="toggleModelDrawer()" title="点击切换 API / Muse 或覆盖模型参数">
+    <div class="model-chip" id="modelChip" onclick="toggleModelDrawer()" title="点击调整生图画幅/分辨率或高级模型参数">
       <span class="dot" id="modelDot"></span>
       <span id="modelLabel">加载模型配置...</span>
     </div>
   </header>
 
-  <!-- 折叠模型配置抽屉（平时隐藏，保持画面干净） -->
+  <!-- 折叠模型配置抽屉（明面仅留高频生图参数，高级覆写默认折叠） -->
   <div id="modelDrawer" class="drawer">
     <div class="drawer-inner">
-      <div>
-        <label>调用方式</label>
-        <select id="globalMode" onchange="refreshModelChip()">
-          <option value="api">API 直连模式</option>
-          <option value="muse">Muse 兼容模式</option>
-        </select>
+      <div class="drawer-primary-grid">
+        <div>
+          <label>视频生成通道（双引擎切换）</label>
+          <select id="videoChannel" onchange="onVideoChannelChange()">
+            <option value="api">多模态 API 直连（推荐 · 首帧图生视频）</option>
+            <option value="muse">Muse 本地通信（Tailscale 接力 v2）</option>
+          </select>
+        </div>
+        <div>
+          <label>API 视频画质</label>
+          <select id="geminiVideoResolution">
+            <option value="360p">360p（省钱测试 ~¥0.8/5s）</option>
+            <option value="720p">720p（推荐画质 ~¥2.5/5s）</option>
+            <option value="1080p">1080p（高清成片 ~¥3.8/5s）</option>
+            <option value="4k">4K（超清 ~¥7.5/5s）</option>
+          </select>
+        </div>
+        <div>
+          <label>API 视频时长</label>
+          <select id="geminiVideoDuration">
+            <option value="5">5 秒（推荐/最稳）</option>
+            <option value="8">8 秒</option>
+            <option value="10">10 秒</option>
+            <option value="15">15 秒（最长）</option>
+          </select>
+        </div>
+        <div>
+          <label>画幅比例（生图/视频自动同步原片）</label>
+          <select id="geminiAspectRatio">
+            <option value="9:16">9:16 竖屏（默认）</option>
+            <option value="16:9">16:9 横屏</option>
+            <option value="3:4">3:4 竖图</option>
+            <option value="1:1">1:1 方图</option>
+          </select>
+        </div>
+        <div>
+          <label>Gemini 首帧图分辨率</label>
+          <select id="geminiImageSize">
+            <option value="1K">1K（默认/省费用）</option>
+            <option value="2K">2K 高清</option>
+            <option value="4K">4K 超清</option>
+          </select>
+        </div>
       </div>
-      <div>
-        <label>API Key（留空读 .env）</label>
-        <input id="overrideKey" type="password" placeholder="默认读取本地 .env" />
-      </div>
-      <div>
-        <label>Base URL（可选覆盖）</label>
-        <input id="overrideBaseUrl" type="text" placeholder="默认读取本地 .env" />
-      </div>
-      <div>
-        <label>模型名称（可选覆盖）</label>
-        <input id="overrideModel" type="text" placeholder="默认读取本地 .env" oninput="refreshModelChip()" />
-      </div>
-      <div>
-        <label>Gemini 生图 Key（留空读 .env）</label>
-        <input id="overrideGeminiKey" type="password" placeholder="Google AI Studio API Key" />
-      </div>
-      <div>
-        <label>Gemini 生图模型（可选覆盖）</label>
-        <input id="overrideGeminiModel" type="text" placeholder="默认读取本地 .env" />
-      </div>
-      <div>
-        <label>生图画幅比例</label>
-        <select id="geminiAspectRatio">
-          <option value="9:16">9:16 竖屏（默认）</option>
-          <option value="16:9">16:9 横屏</option>
-          <option value="3:4">3:4 竖图</option>
-          <option value="1:1">1:1 方图</option>
-        </select>
-      </div>
-      <div>
-        <label>生图分辨率</label>
-        <select id="geminiImageSize">
-          <option value="1K">1K（默认/省费用）</option>
-          <option value="2K">2K 高清</option>
-          <option value="4K">4K 超清</option>
-        </select>
-      </div>
+
+      <details class="drawer-adv">
+        <summary>高级参数覆写（默认读取本地 .env，一般无需修改）</summary>
+        <div class="drawer-adv-grid">
+          <div>
+            <label>拆解 API Key（留空读 .env）</label>
+            <input id="overrideKey" type="password" placeholder="默认读取本地 .env" oninput="refreshModelChip()" />
+          </div>
+          <div>
+            <label>拆解 Base URL（可选覆盖）</label>
+            <input id="overrideBaseUrl" type="text" placeholder="默认读取本地 .env" />
+          </div>
+          <div>
+            <label>拆解模型名称（可选覆盖）</label>
+            <input id="overrideModel" type="text" placeholder="默认读取本地 .env" oninput="refreshModelChip()" />
+          </div>
+          <div>
+            <label>Gemini API Key（生图/视频共用）</label>
+            <input id="overrideGeminiKey" type="password" placeholder="Google AI Studio API Key" />
+          </div>
+          <div>
+            <label>Gemini 生图模型（可选覆盖）</label>
+            <input id="overrideGeminiModel" type="text" placeholder="默认读取本地 .env" />
+          </div>
+          <div>
+            <label>Gemini 视频模型（可选覆盖）</label>
+            <input id="overrideGeminiVideoModel" type="text" placeholder="默认读取本地 .env" />
+          </div>
+        </div>
+      </details>
     </div>
   </div>
 
@@ -878,8 +1079,7 @@
       <div class="section-head">
         <h2 class="section-title" id="resultHeading">逐帧拉片拆解台</h2>
         <div class="view-switch">
-          <button class="active" data-view="cards" onclick="switchView('cards', this)">提示词卡片</button>
-          <button data-view="report" onclick="switchView('report', this)">完整报告</button>
+          <button class="active" data-view="current" onclick="switchView('current', this)">当前拆解</button>
           <button data-view="history" onclick="switchView('history', this)">历史记录</button>
           <button data-view="relay" onclick="switchView('relay', this)">Muse 接力</button>
         </div>
@@ -888,6 +1088,8 @@
       <div id="statusStrip" class="status-strip">
         <span id="statusText"></span>
         <div class="status-actions">
+          <button id="cancelAnalyzeBtn" class="btn-stop" style="display:none;padding:5px 12px;font-size:12px;" onclick="cancelCurrentAnalyze()">取消拆解</button>
+          <button id="toggleReportBtn" class="btn-soft" style="display:none;" onclick="toggleCurrentSubView()">完整报告</button>
           <button id="pushAllMuseBtn" class="btn-primary" style="display:none;padding:6px 12px;font-size:12px;" onclick="pushFullFilmToMuse()">一键推送全片到 Muse</button>
           <button id="copyAllBtn" class="btn-soft" style="display:none;" onclick="copyFullReport()">复制全文</button>
         </div>
@@ -899,16 +1101,16 @@
       <!-- 实时抽出的真实关键帧胶片条 -->
       <div id="filmstripWrap" class="filmstrip-wrap"></div>
 
-      <!-- 视图 1：提示词一键复制卡片 -->
+      <!-- 视图 1：当前拆解 - 提示词可编辑卡片 -->
       <div id="viewCards">
         <div class="empty-hint">
-          在左侧点击任意抖音视频的 <strong>「逐帧拆解」</strong>，<br />
+          在左侧点击任意抖音视频的 <strong>「逐帧拆解」</strong>（已拆解视频可直接 <strong>「查看报告」</strong>），<br />
           系统将通过 ffmpeg 直连拉流一步抽帧（不下载 MP4），<br />
-          再由多模态模型逐帧观看画面并生成电影级 T2I / I2V 提示词。
+          再由多模态模型逐帧观看画面并生成逐秒拆解时间轴与首帧生图提示词（T2I）。
         </div>
       </div>
 
-      <!-- 视图 2：完整拉片报告 -->
+      <!-- 视图 1b：当前拆解 - 完整拉片报告 -->
       <div id="viewReport" style="display:none;">
         <pre id="fullReportPre" class="full-report">暂无拉片报告。</pre>
       </div>
@@ -932,10 +1134,18 @@
     let crawlerRunning = false;
     let crawlerTimer = null;
     let analyzeTimer = null;
+    let currentAnalyzeTaskId = "";
+    let currentMainView = "current";
+    let currentSubView = "cards";
     let currentReportText = "";
     let currentShotCards = [];
     let currentGlobalAnchors = "";
     let currentVideoMeta = { film_id: "", title: "" };
+    let currentShotsPreview = null;
+    let currentGeneratedImagesByShot = {};
+    let currentGeneratedVideosByShot = {};
+    let currentMuseArtifactsByShot = {};
+    let shotT2iLang = {};
     let selectedAwemeId = "";
     const relayPollTimers = new Map();
 
@@ -972,27 +1182,45 @@
       document.getElementById("modelDrawer").classList.toggle("open");
     }
 
+    function getVideoChannel() {
+      const el = document.getElementById("videoChannel");
+      return (el && el.value === "muse") ? "muse" : "api";
+    }
+
+    function getVideoActionLabel() {
+      return getVideoChannel() === "muse" ? "推送本镜到 Muse" : "生成视频 (API)";
+    }
+
+    function onVideoChannelChange() {
+      const label = getVideoActionLabel();
+      currentShotCards.forEach((_, idx) => {
+        const btn = document.getElementById(`btn-video-${idx}`);
+        if (btn && !btn.disabled) {
+          btn.textContent = label;
+        }
+      });
+      refreshModelChip();
+    }
+
     function refreshModelChip() {
-      const mode = document.getElementById("globalMode").value;
       const customModel = document.getElementById("overrideModel").value.trim();
       const dot = document.getElementById("modelDot");
       const label = document.getElementById("modelLabel");
       if (!defaultCfg) return;
-      if (mode === "muse") {
-        const m = customModel || defaultCfg.muse.model || "未配置 Muse";
-        dot.className = "dot" + ((defaultCfg.muse.configured || document.getElementById("overrideKey").value.trim()) ? "" : " warn");
-        label.textContent = `Muse · ${m}`;
-      } else {
-        const m = customModel || defaultCfg.api.model || "未配置模型";
-        dot.className = "dot" + ((defaultCfg.api.configured || document.getElementById("overrideKey").value.trim()) ? "" : " warn");
-        label.textContent = `API · ${m}`;
-      }
+      const m = customModel || (defaultCfg.api && defaultCfg.api.model) || "未配置模型";
+      const ok = Boolean((defaultCfg.api && defaultCfg.api.configured) || document.getElementById("overrideKey").value.trim());
+      const ch = getVideoChannel() === "muse" ? "Muse接力" : "视频API";
+      dot.className = "dot" + (ok ? "" : " warn");
+      label.textContent = `${m} · ${ch}`;
     }
 
     async function loadConfig() {
       const res = await fetch("/api/config");
       defaultCfg = await res.json();
-      document.getElementById("globalMode").value = defaultCfg.default_mode === "muse" ? "muse" : "api";
+      if (defaultCfg.video_channel_default) {
+        const vc = document.getElementById("videoChannel");
+        if (vc) vc.value = defaultCfg.video_channel_default === "muse" ? "muse" : "api";
+      }
       if (defaultCfg.gemini_image) {
         if (defaultCfg.gemini_image.aspect_ratio) {
           document.getElementById("geminiAspectRatio").value = defaultCfg.gemini_image.aspect_ratio;
@@ -1001,24 +1229,72 @@
           document.getElementById("geminiImageSize").value = defaultCfg.gemini_image.image_size;
         }
       }
+      if (defaultCfg.gemini_video) {
+        if (defaultCfg.gemini_video.resolution) {
+          const rs = document.getElementById("geminiVideoResolution");
+          if (rs && [...rs.options].some(o => o.value === defaultCfg.gemini_video.resolution)) {
+            rs.value = defaultCfg.gemini_video.resolution;
+          }
+        }
+        if (defaultCfg.gemini_video.duration_sec) {
+          const ds = document.getElementById("geminiVideoDuration");
+          const dv = String(defaultCfg.gemini_video.duration_sec);
+          if (ds && [...ds.options].some(o => o.value === dv)) {
+            ds.value = dv;
+          }
+        }
+      }
       refreshModelChip();
     }
 
-    function switchView(name, btn) {
-      document.getElementById("viewCards").style.display = name === "cards" ? "block" : "none";
-      document.getElementById("viewReport").style.display = name === "report" ? "block" : "none";
-      document.getElementById("viewHistory").style.display = name === "history" ? "block" : "none";
-      document.getElementById("viewRelay").style.display = name === "relay" ? "block" : "none";
-      document.querySelectorAll(".view-switch button").forEach(b => b.classList.remove("active"));
-      if (btn) btn.classList.add("active");
-      if (name === "history") loadHistory();
-      if (name === "relay") loadRelayHistory();
+    function applyCurrentSubView() {
+      const inCurrent = currentMainView === "current";
+      document.getElementById("viewCards").style.display = (inCurrent && currentSubView === "cards") ? "block" : "none";
+      document.getElementById("viewReport").style.display = (inCurrent && currentSubView === "report") ? "block" : "none";
+      const toggleBtn = document.getElementById("toggleReportBtn");
+      if (toggleBtn) {
+        toggleBtn.textContent = currentSubView === "report" ? "返回卡片" : "完整报告";
+      }
     }
 
-    function setStatus(type, text, showCopy = false) {
+    function toggleCurrentSubView() {
+      currentSubView = currentSubView === "cards" ? "report" : "cards";
+      if (currentMainView !== "current") {
+        switchView("current", document.querySelector('.view-switch button[data-view="current"]'));
+      } else {
+        applyCurrentSubView();
+      }
+    }
+
+    function switchView(name, btn) {
+      currentMainView = name === "history" || name === "relay" ? name : "current";
+      document.getElementById("viewHistory").style.display = currentMainView === "history" ? "block" : "none";
+      document.getElementById("viewRelay").style.display = currentMainView === "relay" ? "block" : "none";
+      const filmWrap = document.getElementById("filmstripWrap");
+      if (currentMainView === "current" && currentShotsPreview && currentShotsPreview.shots && currentShotsPreview.shots.length) {
+        filmWrap.classList.add("show");
+      } else {
+        filmWrap.classList.remove("show");
+      }
+      if (currentMainView !== "current") {
+        document.getElementById("fullRelayBox").style.display = "none";
+      }
+      applyCurrentSubView();
+      document.querySelectorAll(".view-switch button").forEach(b => b.classList.remove("active"));
+      if (btn) btn.classList.add("active");
+      if (currentMainView === "history") loadHistory();
+      if (currentMainView === "relay") loadRelayHistory();
+    }
+
+    function setStatus(type, text, opts = false) {
+      const options = typeof opts === "boolean" ? { showCopy: opts, showCancel: false } : (opts || {});
+      const showCopy = Boolean(options.showCopy);
+      const showCancel = Boolean(options.showCancel);
       const strip = document.getElementById("statusStrip");
       strip.className = "status-strip show " + (type || "");
       document.getElementById("statusText").textContent = text;
+      document.getElementById("cancelAnalyzeBtn").style.display = showCancel ? "inline-block" : "none";
+      document.getElementById("toggleReportBtn").style.display = showCopy ? "inline-block" : "none";
       document.getElementById("copyAllBtn").style.display = showCopy ? "inline-block" : "none";
       const showPushAll = showCopy && currentShotCards.length > 0;
       document.getElementById("pushAllMuseBtn").style.display = showPushAll ? "inline-block" : "none";
@@ -1147,41 +1423,92 @@
           <div class="video-info">
             <div class="video-title">${esc(v.title)}</div>
             <div class="video-meta">
+              ${v.has_report ? `<span class="done-badge">已拆解</span>` : ""}
               <span>赞 ${Number(v.heat || 0).toLocaleString()}</span>
               <span>时长 ${esc(v.duration_str)}</span>
               ${v.tags ? `<span>#${esc(v.tags.split(",")[0])}</span>` : ""}
             </div>
           </div>
         `;
-        const btn = document.createElement("button");
-        btn.className = "btn-soft";
-        btn.textContent = "逐帧拆解";
-        btn.onclick = () => startBreakdown(v);
-        row.appendChild(btn);
+        const actions = document.createElement("div");
+        actions.className = "video-actions";
+        if (v.has_report && v.report_file) {
+          const openBtn = document.createElement("button");
+          openBtn.className = "btn-soft";
+          openBtn.textContent = "查看报告";
+          openBtn.onclick = () => {
+            selectedAwemeId = v.aweme_id;
+            loadCsvVideos();
+            openHistoryReport(v.report_file, v.title);
+          };
+          const redoBtn = document.createElement("button");
+          redoBtn.className = "btn-ghost-xs";
+          redoBtn.textContent = "重拆";
+          redoBtn.title = "重新拉流抽帧并拆解该视频";
+          redoBtn.onclick = () => startBreakdown(v);
+          actions.appendChild(openBtn);
+          actions.appendChild(redoBtn);
+        } else {
+          const btn = document.createElement("button");
+          btn.className = "btn-soft";
+          btn.textContent = "逐帧拆解";
+          btn.onclick = () => startBreakdown(v);
+          actions.appendChild(btn);
+        }
+        row.appendChild(actions);
         feed.appendChild(row);
       });
     }
 
     /* ==================== 流式抽帧与逐帧拆解 ==================== */
+    function autoResizeTextarea(el) {
+      if (!el) return;
+      el.style.height = "auto";
+      el.style.height = Math.max(76, el.scrollHeight + 2) + "px";
+    }
+
     function renderFilmstrip(shotsData) {
+      currentShotsPreview = shotsData || null;
       const wrap = document.getElementById("filmstripWrap");
       if (!shotsData || !shotsData.shots || !shotsData.shots.length) {
         wrap.classList.remove("show");
+        wrap.dataset.filmstripSig = "";
         wrap.innerHTML = "";
         return;
       }
-      wrap.classList.add("show");
+      const sig = JSON.stringify(
+        shotsData.shots.map(s => [
+          s.shot_id,
+          s.time_range,
+          (s.frames || []).map(f => f.image_url),
+        ])
+      );
+      if (currentMainView === "current") {
+        wrap.classList.add("show");
+      }
+      if (wrap.dataset.filmstripSig === sig) {
+        return;
+      }
+      wrap.dataset.filmstripSig = sig;
       const v = shotsData.video || {};
+      if (v.aspect_ratio) {
+        currentVideoMeta.aspect_ratio = v.aspect_ratio;
+        const arSel = document.getElementById("geminiAspectRatio");
+        if (arSel && [...arSel.options].some(o => o.value === v.aspect_ratio)) {
+          arSel.value = v.aspect_ratio;
+        }
+      }
+      const resText = (v.width && v.height) ? `${v.width}×${v.height} ${esc(v.aspect_ratio || "")}` : "";
       wrap.innerHTML = shotsData.shots.map(s => `
         <div class="shot-strip">
           <div class="shot-strip-head">
-            <span>镜头 ${String(s.shot_id).padStart(2, "0")} · ${esc(s.time_range)}（${s.duration_sec}s）</span>
-            <span style="color:var(--ink-faint);font-weight:400;">${v.width || ""}×${v.height || ""} ${esc(v.aspect_ratio || "")}</span>
+            <span>镜头 ${String(s.shot_id).padStart(2, "0")} · ${esc(s.time_range)}${s.duration_sec ? `（${s.duration_sec}s）` : ""}</span>
+            <span style="color:var(--ink-faint);font-weight:400;">${resText}</span>
           </div>
           <div class="frame-row">
             ${(s.frames || []).map(f => `
               <div class="frame-tile">
-                <img src="${esc(f.image_url)}" alt="${esc(f.stage)}" loading="lazy" />
+                <img src="${esc(f.image_url)}" alt="${esc(f.stage)}" />
                 <span>${esc(f.stage)} · ${f.timestamp_sec}s</span>
               </div>
             `).join("")}
@@ -1190,53 +1517,374 @@
       `).join("");
     }
 
-    function renderPromptCards(cards) {
-      currentShotCards = Array.isArray(cards) ? cards : [];
-      const box = document.getElementById("viewCards");
-      if (!currentShotCards.length) {
-        box.innerHTML = `<div class="empty-hint">已生成完整拉片报告，请点击右上角「完整报告」查看。</div>`;
+    function updateShotField(shotIdx, field, value) {
+      const shot = currentShotCards[shotIdx];
+      if (!shot) return;
+      const text = String(value || "");
+      if (field === "per_second") {
+        shot.per_second = text;
+      } else if (field === "t2i_en") {
+        shot.t2i_en = text;
+        shot.t2i_en_no_ar = text.replace(/\s*--ar\s+\S+\s*$/i, "").trim();
+      } else if (field === "t2i_zh") {
+        shot.t2i_zh = text;
+      }
+    }
+
+    function switchShotT2iLang(shotIdx, lang) {
+      const shot = currentShotCards[shotIdx];
+      if (!shot) return;
+      shotT2iLang[shotIdx] = lang === "zh" ? "zh" : "en";
+      const ta = document.getElementById(`t2i-editor-${shotIdx}`);
+      const enBtn = document.getElementById(`lang-en-${shotIdx}`);
+      const zhBtn = document.getElementById(`lang-zh-${shotIdx}`);
+      if (enBtn) enBtn.classList.toggle("active", shotT2iLang[shotIdx] === "en");
+      if (zhBtn) zhBtn.classList.toggle("active", shotT2iLang[shotIdx] === "zh");
+      if (ta) {
+        ta.value = shotT2iLang[shotIdx] === "zh" ? (shot.t2i_zh || "") : (shot.t2i_en || "");
+        autoResizeTextarea(ta);
+      }
+    }
+
+    function handleT2iEditorInput(shotIdx, el) {
+      const lang = shotT2iLang[shotIdx] || "en";
+      updateShotField(shotIdx, lang === "zh" ? "t2i_zh" : "t2i_en", el.value);
+      autoResizeTextarea(el);
+    }
+
+    function copyShotPerSecond(shotIdx) {
+      const shot = currentShotCards[shotIdx];
+      if (!shot) return;
+      copyText(shot.per_second || "", "已复制逐秒拆解时间轴");
+    }
+
+    function copyShotT2i(shotIdx) {
+      const shot = currentShotCards[shotIdx];
+      if (!shot) return;
+      const lang = shotT2iLang[shotIdx] || "en";
+      if (lang === "zh") {
+        copyText(shot.t2i_zh || "", "已复制首帧生图中文词");
+      } else {
+        copyText(shot.t2i_en_no_ar || shot.t2i_en || "", "已复制首帧生图英文词");
+      }
+    }
+
+    function renderGeminiImagesInto(shotIdx, images) {
+      const container = document.getElementById(`gemini-img-shot-${shotIdx}`);
+      if (!container) return;
+      const list = Array.isArray(images) ? images.filter(Boolean) : [];
+      if (!list.length) {
+        container.style.display = "none";
+        container.innerHTML = "";
         return;
       }
-      box.innerHTML = currentShotCards.map((c, idx) => `
+      const latest = list[0];
+      const metaTags = [latest.model, latest.aspect_ratio, latest.image_size].filter(Boolean).join(" · ");
+      const timeTag = latest.created_at ? ` · ${latest.created_at}` : "";
+      const historyLinks = list.length > 1
+        ? `
+          <div class="gemini-history-links">
+            <span>历史参考图（共 ${list.length} 张）：</span>
+            ${list.slice(1, 6).map((img, i) => `
+              <a href="${esc(img.image_url)}" target="_blank">历史 #${i + 2}${img.created_at ? `（${esc(img.created_at.slice(5, 16))}）` : ""}</a>
+            `).join("")}
+          </div>
+        `
+        : "";
+      container.style.display = "block";
+      container.innerHTML = `
+        <div class="relay-box completed">
+          <div class="relay-box-head">
+            <span>第 ${shotIdx + 1} 镜 · Gemini 首帧参考图${metaTags ? `（${esc(metaTags)}）` : ""}${esc(timeTag)}</span>
+            <span class="relay-id">${esc(latest.file_name || "")}</span>
+          </div>
+          <div class="gemini-preview">
+            <img src="${esc(latest.image_url)}" alt="${esc(latest.file_name || "Gemini 参考图")}" />
+            <div style="display:flex;flex-direction:column;gap:8px;min-width:140px;">
+              <a class="btn-soft" style="text-align:center;text-decoration:none;" href="${esc(latest.image_url)}" target="_blank">新标签查看原图</a>
+              <a class="btn-soft" style="text-align:center;text-decoration:none;" href="${esc(latest.image_url)}" download="${esc(latest.file_name || "reference.png")}">下载参考图</a>
+              <div style="font-size:11.5px;color:var(--ink-faint);">文件大小：${Math.round((latest.size_bytes || 0) / 1024)} KB</div>
+            </div>
+          </div>
+          ${historyLinks}
+        </div>
+      `;
+    }
+
+    function renderGeneratedVideosInto(shotIdx, videos) {
+      const container = document.getElementById(`video-out-shot-${shotIdx}`);
+      if (!container) return;
+      const list = Array.isArray(videos) ? videos.filter(Boolean) : [];
+      if (!list.length) {
+        container.style.display = "none";
+        container.innerHTML = "";
+        return;
+      }
+      const latest = list[0];
+      const metaParts = [
+        latest.model,
+        latest.aspect_ratio,
+        latest.resolution,
+        latest.duration_sec ? `${latest.duration_sec}s` : "",
+      ].filter(Boolean).join(" · ");
+      const timeTag = latest.created_at ? ` · ${latest.created_at}` : "";
+      const refTag = latest.first_frame_used ? `基于首帧图：${latest.first_frame_used}` : "文生视频模式";
+      const historyLinks = list.length > 1
+        ? `
+          <div class="gemini-history-links">
+            <span>历史成片（共 ${list.length} 条）：</span>
+            ${list.slice(1, 6).map((v, i) => `
+              <a href="${esc(v.video_url)}" target="_blank">成片 #${i + 2}${v.created_at ? `（${esc(v.created_at.slice(5, 16))}）` : ""}</a>
+            `).join("")}
+          </div>
+        `
+        : "";
+      container.style.display = "block";
+      container.innerHTML = `
+        <div class="relay-box completed">
+          <div class="relay-box-head">
+            <span>第 ${shotIdx + 1} 镜 · 多模态视频成片${metaParts ? `（${esc(metaParts)}）` : ""}${esc(timeTag)}</span>
+            <span class="relay-id">${esc(latest.file_name || "")}</span>
+          </div>
+          <div class="video-preview">
+            <video src="${esc(latest.video_url)}" controls preload="metadata"></video>
+            <div style="display:flex;flex-direction:column;gap:8px;min-width:150px;">
+              <a class="btn-soft" style="text-align:center;text-decoration:none;" href="${esc(latest.video_url)}" target="_blank">新标签播放成片</a>
+              <a class="btn-soft" style="text-align:center;text-decoration:none;" href="${esc(latest.video_url)}" download="${esc(latest.file_name || "shot.mp4")}">下载 MP4 视频</a>
+              <div style="font-size:11.5px;color:var(--ink-faint);">文件大小：${Math.round((latest.size_bytes || 0) / 1024)} KB</div>
+              <div style="font-size:11.5px;color:var(--ink-faint);">${esc(refTag)}</div>
+            </div>
+          </div>
+          ${historyLinks}
+        </div>
+      `;
+    }
+
+    function renderHistoryMuseArtifactsInto(shotIdx, entries) {
+      const container = document.getElementById(`relay-shot-${shotIdx}`);
+      if (!container) return;
+      const list = Array.isArray(entries) ? entries.filter(Boolean) : [];
+      if (!list.length) return;
+      const latest = list[0];
+      renderRelayStatusInto(
+        container,
+        {
+          id: latest.req_id || "",
+          status: "completed",
+          answeredAt: "历史回传成片",
+          answer: "",
+          artifacts: latest.artifacts || [],
+        },
+        `第 ${shotIdx + 1} 镜 Muse 历史回传`,
+        shotIdx
+      );
+    }
+
+    function buildManualMusePrompt(shotIdx) {
+      const shot = currentShotCards[shotIdx];
+      if (!shot) return "";
+      const ar = currentVideoMeta.aspect_ratio || document.getElementById("geminiAspectRatio").value;
+      const imgs = currentGeneratedImagesByShot[String(shotIdx + 1)] || [];
+      const refHint = imgs.length ? `（参考本地首帧图：${imgs[0].file_name}）` : "";
+      return [
+        `【请帮我生成第 ${shotIdx + 1} 镜视频】${currentVideoMeta.title || ""} · 画幅 ${ar} ${refHint}`.trim(),
+        currentGlobalAnchors ? `【全局一致性锚点】\n${currentGlobalAnchors}` : "",
+        `【镜头标题】${shot.title || ""}`,
+        shot.per_second ? `【导演运镜时间轴】\n${shot.per_second}` : "",
+        (shot.t2i_en || shot.t2i_zh) ? `【首帧参考画面描述】\n${shot.t2i_zh || shot.t2i_en}` : "",
+      ].filter(Boolean).join("\n\n");
+    }
+
+    function copyManualMusePackage(shotIdx) {
+      const text = buildManualMusePrompt(shotIdx);
+      if (!text) return toast("暂无可复制内容");
+      copyText(text, "已复制完整导演包，可直接粘贴到 Muse 对话框生成");
+    }
+
+    function triggerVideoActionForShot(shotIdx) {
+      if (getVideoChannel() === "muse") {
+        pushShotToMuse(shotIdx);
+      } else {
+        generateGeminiVideoForShot(shotIdx);
+      }
+    }
+
+    function renderPromptCards(cards, generatedImagesByShot = null, generatedVideosByShot = null, museArtifactsByShot = null) {
+      currentShotCards = Array.isArray(cards) ? cards.map(c => ({ ...c })) : [];
+      if (generatedImagesByShot !== null) {
+        currentGeneratedImagesByShot = generatedImagesByShot || {};
+      }
+      if (generatedVideosByShot !== null) {
+        currentGeneratedVideosByShot = generatedVideosByShot || {};
+      }
+      if (museArtifactsByShot !== null) {
+        currentMuseArtifactsByShot = museArtifactsByShot || {};
+      }
+      shotT2iLang = {};
+      const box = document.getElementById("viewCards");
+      if (!currentShotCards.length) {
+        box.innerHTML = `<div class="empty-hint">已生成完整拉片报告，请点击状态栏右侧「完整报告」查看。</div>`;
+        return;
+      }
+      const videoBtnText = getVideoActionLabel();
+      box.innerHTML = currentShotCards.map((c, idx) => {
+        const hasEn = Boolean((c.t2i_en || "").trim());
+        const hasZh = Boolean((c.t2i_zh || "").trim());
+        const initLang = hasEn ? "en" : (hasZh ? "zh" : "en");
+        shotT2iLang[idx] = initLang;
+        const initT2iText = initLang === "zh" ? (c.t2i_zh || "") : (c.t2i_en || "");
+        return `
         <div class="prompt-card">
           <div class="prompt-card-head">
             <div class="prompt-card-title">${esc(c.title)}</div>
             <div class="card-actions">
-              <button class="btn-warm" onclick="generateGeminiImageForShot(${idx})">Gemini 生图</button>
-              <button class="btn-primary" style="padding:5px 12px;font-size:12px;" onclick="pushShotToMuse(${idx})">推送本镜到 Muse</button>
+              <button id="btn-gemini-${idx}" class="btn-warm" onclick="generateGeminiImageForShot(${idx})">Gemini 生图</button>
+              <button id="btn-video-${idx}" class="btn-primary" style="padding:5px 12px;font-size:12px;" onclick="triggerVideoActionForShot(${idx})">${esc(videoBtnText)}</button>
             </div>
           </div>
-          ${c.per_second ? `
-            <div class="prompt-box" style="background:#fffaf2;border-color:#e5cfb6;">
-              <div class="prompt-box-head">
-                <span>逐秒拆解时间轴（最终视频生成提示词 · 传给 Muse）</span>
-                <button class="btn-soft" onclick='copyText(${JSON.stringify(c.per_second)}, "已复制逐秒拆解时间轴")'>复制</button>
-              </div>
-              <pre>${esc(c.per_second)}</pre>
+          <div class="prompt-box" style="background:#fffaf2;border-color:#e5cfb6;">
+            <div class="prompt-box-head">
+              <span>导演运镜时间轴（可直接编辑 · 驱动视频生成）</span>
+              <button class="btn-soft" onclick="copyShotPerSecond(${idx})">复制</button>
             </div>
-          ` : ""}
-          ${c.t2i_en ? `
-            <div class="prompt-box">
-              <div class="prompt-box-head">
-                <span>首帧生图提示词（T2I · 英文 · 供 Gemini 生图）</span>
-                <button class="btn-soft" onclick='copyText(${JSON.stringify(c.t2i_en_no_ar)}, "已复制首帧生图英文词")'>复制</button>
+            <textarea class="prompt-editor" placeholder="可在此补充或微调导演运镜时间轴..." oninput="updateShotField(${idx}, 'per_second', this.value); autoResizeTextarea(this)">${esc(c.per_second || "")}</textarea>
+          </div>
+          <div class="prompt-box">
+            <div class="prompt-box-head">
+              <span>首帧生图提示词（T2I · 可直接编辑 · 供 Gemini 生图）</span>
+              <div style="display:inline-flex;align-items:center;gap:6px;">
+                <div class="lang-pills">
+                  <button id="lang-en-${idx}" class="lang-pill ${initLang === "en" ? "active" : ""}" onclick="switchShotT2iLang(${idx}, 'en')">英</button>
+                  <button id="lang-zh-${idx}" class="lang-pill ${initLang === "zh" ? "active" : ""}" onclick="switchShotT2iLang(${idx}, 'zh')">中</button>
+                </div>
+                <button class="btn-soft" onclick="copyShotT2i(${idx})">复制</button>
               </div>
-              <pre>${esc(c.t2i_en)}</pre>
             </div>
-          ` : ""}
-          ${c.t2i_zh ? `
-            <div class="prompt-box">
-              <div class="prompt-box-head">
-                <span>首帧生图提示词（T2I · 中文）</span>
-                <button class="btn-soft" onclick='copyText(${JSON.stringify(c.t2i_zh)}, "已复制首帧生图中文词")'>复制</button>
-              </div>
-              <pre>${esc(c.t2i_zh)}</pre>
-            </div>
-          ` : ""}
+            <textarea id="t2i-editor-${idx}" class="prompt-editor" placeholder="可在此微调首帧生图提示词..." oninput="handleT2iEditorInput(${idx}, this)">${esc(initT2iText)}</textarea>
+          </div>
           <div id="gemini-img-shot-${idx}" style="display:none;"></div>
+          <div id="video-out-shot-${idx}" style="display:none;"></div>
           <div id="relay-shot-${idx}" style="display:none;"></div>
         </div>
-      `).join("");
+      `;
+      }).join("");
+
+      box.querySelectorAll("textarea.prompt-editor").forEach(autoResizeTextarea);
+      currentShotCards.forEach((_, idx) => {
+        const key = String(idx + 1);
+        const imgs = currentGeneratedImagesByShot[key];
+        if (imgs && imgs.length) renderGeminiImagesInto(idx, imgs);
+        const vids = currentGeneratedVideosByShot[key];
+        if (vids && vids.length) renderGeneratedVideosInto(idx, vids);
+        const museArts = currentMuseArtifactsByShot[key];
+        if (museArts && museArts.length) renderHistoryMuseArtifactsInto(idx, museArts);
+      });
+    }
+
+    /* ==================== 多模态视频 API 直连生成（自动携带本镜定稿首帧参考图） ==================== */
+    async function generateGeminiVideoForShot(shotIdx) {
+      const shot = currentShotCards[shotIdx];
+      if (!shot) return toast("未找到该镜头提示词");
+      const directorPrompt = (shot.per_second || shot.t2i_en_no_ar || shot.t2i_zh || "").trim();
+      if (!directorPrompt) return toast("当前镜头缺少导演运镜脚本");
+
+      const btn = document.getElementById(`btn-video-${shotIdx}`);
+      if (btn && btn.disabled) return;
+      const restoreBtn = () => {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = getVideoActionLabel();
+        }
+      };
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "视频生成中...";
+      }
+
+      const imgs = currentGeneratedImagesByShot[String(shotIdx + 1)] || [];
+      const firstFrameFile = imgs.length ? (imgs[0].file_name || "") : "";
+      const resVal = document.getElementById("geminiVideoResolution").value;
+      const durVal = Number(document.getElementById("geminiVideoDuration").value || 5);
+      const arVal = currentVideoMeta.aspect_ratio || document.getElementById("geminiAspectRatio").value;
+
+      const container = document.getElementById(`video-out-shot-${shotIdx}`);
+      container.style.display = "block";
+      container.innerHTML = `
+        <div class="relay-box">
+          <div class="relay-box-head">
+            <span>第 ${shotIdx + 1} 镜 · 正在调用多模态视频 API（${esc(arVal)} · ${esc(resVal)} · ${durVal}s${firstFrameFile ? " · 已自动绑定首帧参考图" : ""}）...</span>
+            <span class="relay-id">预计 1~3 分钟</span>
+          </div>
+        </div>
+      `;
+
+      try {
+        const res = await fetch("/api/media/generate-video", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            prompt: directorPrompt,
+            global_anchors: currentGlobalAnchors,
+            film_id: currentVideoMeta.film_id,
+            shot_index: shotIdx + 1,
+            first_frame_file: firstFrameFile,
+            aspect_ratio: arVal,
+            resolution: resVal,
+            duration_sec: durVal,
+            api_key: document.getElementById("overrideGeminiKey").value.trim(),
+            model: document.getElementById("overrideGeminiVideoModel").value.trim(),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          restoreBtn();
+          container.innerHTML = `
+            <div class="relay-box failed">
+              <div class="relay-box-head"><span>第 ${shotIdx + 1} 镜视频生成启动失败</span></div>
+              <pre class="relay-answer">${esc(data.detail || "启动视频生成失败")}</pre>
+            </div>
+          `;
+          return toast(data.detail || "启动视频生成失败");
+        }
+
+        const taskId = data.task_id;
+        toast(`已提交第 ${shotIdx + 1} 镜多模态视频生成任务（${resVal} · ${durVal}s）`);
+        const timer = setInterval(async () => {
+          try {
+            const tr = await fetch(`/api/media/video-tasks/${encodeURIComponent(taskId)}`);
+            const td = await tr.json();
+            if (td.status === "pending" || td.status === "running") return;
+            clearInterval(timer);
+            restoreBtn();
+            if (td.status === "failed") {
+              container.innerHTML = `
+                <div class="relay-box failed">
+                  <div class="relay-box-head"><span>第 ${shotIdx + 1} 镜多模态视频生成失败</span></div>
+                  <pre class="relay-answer">${esc(td.error || td.message || "未知错误")}</pre>
+                </div>
+              `;
+              return toast("多模态视频生成失败");
+            }
+            const r = td.result || {};
+            const key = String(shotIdx + 1);
+            const prev = Array.isArray(currentGeneratedVideosByShot[key]) ? currentGeneratedVideosByShot[key] : [];
+            const nextList = [r, ...prev.filter(x => x.file_name !== r.file_name)];
+            currentGeneratedVideosByShot[key] = nextList;
+            renderGeneratedVideosInto(shotIdx, nextList);
+            toast(`第 ${shotIdx + 1} 镜多模态视频生成完成`);
+          } catch (e) {
+            // 临时网络抖动继续轮询
+          }
+        }, 3000);
+      } catch (err) {
+        restoreBtn();
+        container.innerHTML = `
+          <div class="relay-box failed">
+            <div class="relay-box-head"><span>第 ${shotIdx + 1} 镜视频生成异常</span></div>
+            <pre class="relay-answer">${esc(err.message)}</pre>
+          </div>
+        `;
+      }
     }
 
     /* ==================== Gemini API 首帧参考图生成（优先使用首帧生图提示词 T2I） ==================== */
@@ -1246,6 +1894,19 @@
       const t2iPrompt = (shot.t2i_en_no_ar || shot.t2i_en || shot.t2i_zh || "").trim();
       const perSecondText = (shot.per_second || "").trim();
       if (!t2iPrompt && !perSecondText) return toast("当前镜头缺少首帧生图提示词与逐秒拆解时间轴");
+
+      const btn = document.getElementById(`btn-gemini-${shotIdx}`);
+      if (btn && btn.disabled) return;
+      const restoreBtn = () => {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "Gemini 生图";
+        }
+      };
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "生图中...";
+      }
 
       const container = document.getElementById(`gemini-img-shot-${shotIdx}`);
       container.style.display = "block";
@@ -1276,6 +1937,7 @@
         });
         const data = await res.json();
         if (!res.ok) {
+          restoreBtn();
           container.innerHTML = `
             <div class="relay-box failed">
               <div class="relay-box-head"><span>第 ${shotIdx + 1} 镜 Gemini 生图失败</span></div>
@@ -1293,6 +1955,7 @@
             const td = await tr.json();
             if (td.status === "pending" || td.status === "running") return;
             clearInterval(timer);
+            restoreBtn();
             if (td.status === "failed") {
               container.innerHTML = `
                 <div class="relay-box failed">
@@ -1303,28 +1966,18 @@
               return toast("Gemini 生图失败");
             }
             const r = td.result || {};
-            container.innerHTML = `
-              <div class="relay-box completed">
-                <div class="relay-box-head">
-                  <span>第 ${shotIdx + 1} 镜 · Gemini 首帧参考图已生成（${esc(r.model || "")} · ${esc(r.aspect_ratio || "")} ${esc(r.image_size || "")}）</span>
-                  <span class="relay-id">${esc(r.file_name || "")}</span>
-                </div>
-                <div class="gemini-preview">
-                  <img src="${esc(r.image_url)}" alt="${esc(r.file_name || "Gemini 参考图")}" />
-                  <div style="display:flex;flex-direction:column;gap:8px;min-width:140px;">
-                    <a class="btn-soft" style="text-align:center;text-decoration:none;" href="${esc(r.image_url)}" target="_blank">新标签查看原图</a>
-                    <a class="btn-soft" style="text-align:center;text-decoration:none;" href="${esc(r.image_url)}" download="${esc(r.file_name || "reference.png")}">下载参考图</a>
-                    <div style="font-size:11.5px;color:var(--ink-faint);">文件大小：${Math.round((r.size_bytes || 0) / 1024)} KB</div>
-                  </div>
-                </div>
-              </div>
-            `;
+            const key = String(shotIdx + 1);
+            const prev = Array.isArray(currentGeneratedImagesByShot[key]) ? currentGeneratedImagesByShot[key] : [];
+            const nextList = [r, ...prev.filter(x => x.file_name !== r.file_name)];
+            currentGeneratedImagesByShot[key] = nextList;
+            renderGeminiImagesInto(shotIdx, nextList);
             toast(`第 ${shotIdx + 1} 镜 Gemini 参考图生成完成`);
           } catch (e) {
             // 临时网络抖动继续轮询
           }
         }, 2000);
       } catch (err) {
+        restoreBtn();
         container.innerHTML = `
           <div class="relay-box failed">
             <div class="relay-box-head"><span>第 ${shotIdx + 1} 镜 Gemini 生图异常</span></div>
@@ -1352,15 +2005,18 @@
       `;
     }
 
-    function renderRelayStatusInto(containerEl, data, titleLabel) {
+    function renderRelayStatusInto(containerEl, data, titleLabel, shotIdx = null) {
       if (!containerEl) return;
       containerEl.style.display = "block";
       const sig = JSON.stringify({
         id: data.id || "",
         status: data.status || "queued",
         paused: !!data.paused,
+        stalled: !!data.stalled,
+        hook_restricted: !!data.hook_restricted,
         answeredAt: data.answeredAt || "",
         answer: data.answer || "",
+        message: data.message || "",
         artifacts: (data.artifacts || []).map(a => [a.name, a.size_bytes, a.kind]),
       });
       if (containerEl.dataset.relaySig === sig) return;
@@ -1368,13 +2024,24 @@
 
       const st = data.status || "queued";
       const cls = st === "completed" ? "completed" : (st === "failed" ? "failed" : "");
-      let statusLabel = "已推送至 Muse，等待云电脑回复（分钟级异步，每 5 秒自动检测）...";
+      let statusLabel = data.message || "已推送至 Muse，等待云电脑回复（分钟级异步，每 5 秒自动检测）...";
       if (st === "processing") statusLabel = "Muse 已接收并归档请求，正在同步回复...";
       if (st === "completed") statusLabel = `Muse 已回复（${esc(data.answeredAt || "")}）`;
       if (st === "failed") statusLabel = `Muse 返回错误（${esc(data.answeredAt || "")}）`;
       if (data.paused && (st === "queued" || st === "processing")) {
         statusLabel = "接力处于暂停状态（control.json paused=true），已入队等待恢复";
       }
+
+      const showFallback = (st === "failed" || data.stalled) && shotIdx !== null && shotIdx >= 0;
+      const fallbackHtml = showFallback
+        ? `
+          <div class="relay-fallback-bar">
+            <span style="font-size:11.5px;color:var(--ink-soft);">${data.hook_restricted ? "检测到云端事件钩子权限受限，可一键切换：" : "可一键切换备用方式："}</span>
+            <button class="btn-warm" onclick="generateGeminiVideoForShot(${shotIdx})">改用多模态 API 生成本镜</button>
+            <button class="btn-soft" onclick="copyManualMusePackage(${shotIdx})">复制导演包去 Muse 手动发</button>
+          </div>
+        `
+        : "";
 
       containerEl.innerHTML = `
         <div class="relay-box ${cls}">
@@ -1384,11 +2051,12 @@
           </div>
           ${data.answer ? `<pre class="relay-answer">${esc(data.answer)}</pre>` : ""}
           ${renderRelayArtifacts(data.artifacts)}
+          ${fallbackHtml}
         </div>
       `;
     }
 
-    function startRelayPolling(reqId, containerEl, titleLabel) {
+    function startRelayPolling(reqId, containerEl, titleLabel, shotIdx = null) {
       if (relayPollTimers.has(reqId)) {
         clearInterval(relayPollTimers.get(reqId));
       }
@@ -1396,7 +2064,7 @@
         try {
           const r = await fetch(`/api/muse-relay/status/${encodeURIComponent(reqId)}`);
           const d = await r.json();
-          renderRelayStatusInto(containerEl, d, titleLabel);
+          renderRelayStatusInto(containerEl, d, titleLabel, shotIdx);
           if (d.status === "completed" || d.status === "failed" || d.status === "not_found") {
             clearInterval(relayPollTimers.get(reqId));
             relayPollTimers.delete(reqId);
@@ -1414,11 +2082,19 @@
     async function pushShotToMuse(shotIdx) {
       const shot = currentShotCards[shotIdx];
       if (!shot) return toast("未找到该镜头提示词");
+      const btn = document.getElementById(`btn-video-${shotIdx}`);
+      if (btn && btn.disabled) return;
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "推送中...";
+      }
       const container = document.getElementById(`relay-shot-${shotIdx}`);
       const prevTitle = shotIdx > 0 ? (currentShotCards[shotIdx - 1].title || "") : "";
-      const label = `第 ${shotIdx + 1} 镜接力`;
+      const imgs = currentGeneratedImagesByShot[String(shotIdx + 1)] || [];
+      const firstFrameFile = imgs.length ? (imgs[0].file_name || "") : "";
+      const label = `第 ${shotIdx + 1} 镜接力${firstFrameFile ? "（附首帧图）" : ""}`;
 
-      renderRelayStatusInto(container, { id: "提交中...", status: "queued" }, label);
+      renderRelayStatusInto(container, { id: "提交中...", status: "queued" }, label, shotIdx);
       try {
         const res = await fetch("/api/muse-relay/push", {
           method: "POST",
@@ -1427,28 +2103,41 @@
             scope: "shot",
             film_id: currentVideoMeta.film_id,
             video_title: currentVideoMeta.title,
+            aspect_ratio: currentVideoMeta.aspect_ratio || document.getElementById("geminiAspectRatio").value,
             global_anchors: currentGlobalAnchors,
             shot,
             shot_index: shotIdx + 1,
             prev_shot_title: prevTitle,
             shots: currentShotCards,
+            first_frame_file: firstFrameFile,
           }),
         });
         const data = await res.json();
         if (!res.ok) {
-          renderRelayStatusInto(container, { id: "-", status: "failed", answer: `ERROR: ${data.detail || "推送失败"}` }, label);
+          renderRelayStatusInto(container, { id: "-", status: "failed", answer: `ERROR: ${data.detail || "推送失败"}` }, label, shotIdx);
           return toast(data.detail || "推送失败");
         }
-        renderRelayStatusInto(container, data, label);
+        renderRelayStatusInto(container, data, label, shotIdx);
         toast(`已推送至 Muse（${data.id}）`);
-        startRelayPolling(data.id, container, label);
+        startRelayPolling(data.id, container, label, shotIdx);
       } catch (e) {
-        renderRelayStatusInto(container, { id: "-", status: "failed", answer: `ERROR: ${e.message}` }, label);
+        renderRelayStatusInto(container, { id: "-", status: "failed", answer: `ERROR: ${e.message}` }, label, shotIdx);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = getVideoActionLabel();
+        }
       }
     }
 
     async function pushFullFilmToMuse() {
       if (!currentShotCards.length) return toast("暂无可推送的分镜提示词");
+      const btn = document.getElementById("pushAllMuseBtn");
+      if (btn && btn.disabled) return;
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "推送中...";
+      }
       const container = document.getElementById("fullRelayBox");
       const label = `全片 ${currentShotCards.length} 镜接力`;
       renderRelayStatusInto(container, { id: "提交中...", status: "queued" }, label);
@@ -1460,6 +2149,7 @@
             scope: "full",
             film_id: currentVideoMeta.film_id,
             video_title: currentVideoMeta.title,
+            aspect_ratio: currentVideoMeta.aspect_ratio || document.getElementById("geminiAspectRatio").value,
             global_anchors: currentGlobalAnchors,
             shots: currentShotCards,
           }),
@@ -1474,6 +2164,11 @@
         startRelayPolling(data.id, container, label);
       } catch (e) {
         renderRelayStatusInto(container, { id: "-", status: "failed", answer: `ERROR: ${e.message}` }, label);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "一键推送全片到 Muse";
+        }
       }
     }
 
@@ -1504,7 +2199,10 @@
               <div style="font-size:13.5px;font-weight:600;color:var(--ink);">${esc(item.title)}</div>
               <div style="font-size:11.5px;color:var(--ink-faint);margin-top:3px;font-family:var(--mono);">${esc(item.id)} · ${esc(item.answeredAt || item.createdAt || "")}</div>
             </div>
-            <span class="step-badge">${stMap[item.status] || item.status}</span>
+            <div style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0;">
+              ${item.status === "queued" ? `<button class="btn-ghost-xs" onclick="event.stopPropagation(); cancelQueuedRelayItem('${esc(item.id)}')">移出队列</button>` : ""}
+              <span class="step-badge">${stMap[item.status] || item.status}</span>
+            </div>
           `;
           const detailBox = document.createElement("div");
           detailBox.style.display = "none";
@@ -1529,21 +2227,61 @@
       }
     }
 
+    async function cancelQueuedRelayItem(reqId) {
+      const res = await fetch(`/api/muse-relay/cancel/${encodeURIComponent(reqId)}`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        return toast(data.message || data.detail || "移出队列失败");
+      }
+      toast("已安全移出排队队列并归档");
+      loadRelayHistory();
+    }
+
+    async function cancelCurrentAnalyze() {
+      if (!currentAnalyzeTaskId) return;
+      const cancelBtn = document.getElementById("cancelAnalyzeBtn");
+      if (cancelBtn) cancelBtn.disabled = true;
+      try {
+        await fetch(`/api/agent/tasks/${encodeURIComponent(currentAnalyzeTaskId)}/cancel`, { method: "POST" });
+      } catch (e) {
+        // 忽略网络抖动
+      } finally {
+        if (cancelBtn) cancelBtn.disabled = false;
+      }
+      if (analyzeTimer) {
+        clearInterval(analyzeTimer);
+        analyzeTimer = null;
+      }
+      currentAnalyzeTaskId = "";
+      setStatus("", "已取消本次拆解任务", { showCopy: false, showCancel: false });
+      toast("拆解任务已取消");
+    }
+
     async function startBreakdown(videoItem) {
-      if (analyzeTimer) clearInterval(analyzeTimer);
+      if (analyzeTimer) {
+        clearInterval(analyzeTimer);
+        analyzeTimer = null;
+      }
+      if (currentAnalyzeTaskId) {
+        fetch(`/api/agent/tasks/${encodeURIComponent(currentAnalyzeTaskId)}/cancel`, { method: "POST" }).catch(() => {});
+        currentAnalyzeTaskId = "";
+      }
       selectedAwemeId = videoItem.aweme_id;
       currentVideoMeta = { film_id: videoItem.aweme_id || "", title: videoItem.title || "" };
       currentShotCards = [];
       currentGlobalAnchors = "";
+      currentGeneratedImagesByShot = {};
+      currentSubView = "cards";
       document.getElementById("fullRelayBox").style.display = "none";
       loadCsvVideos();
       document.getElementById("resultHeading").textContent = videoItem.title.slice(0, 26) + (videoItem.title.length > 26 ? "…" : "");
-      switchView("cards", document.querySelector('.view-switch button[data-view="cards"]'));
+      switchView("current", document.querySelector('.view-switch button[data-view="current"]'));
       renderFilmstrip(null);
-      setStatus("", "正在启动流式抽帧与逐帧拆解...");
+      document.getElementById("viewCards").innerHTML = `<div class="empty-hint">正在拉流抽帧并调用多模态模型逐秒拆解，请稍候...</div>`;
+      setStatus("", "正在启动流式抽帧与逐帧拆解...", { showCopy: false, showCancel: true });
 
       const payload = {
-        mode: document.getElementById("globalMode").value,
+        mode: "api",
         api_key: document.getElementById("overrideKey").value.trim(),
         base_url: document.getElementById("overrideBaseUrl").value.trim(),
         model: document.getElementById("overrideModel").value.trim(),
@@ -1560,36 +2298,51 @@
       });
       const data = await res.json();
       if (!res.ok) {
-        setStatus("err", data.detail || "启动拆解失败");
+        setStatus("err", data.detail || "启动拆解失败", { showCopy: false, showCancel: false });
         return;
       }
 
       const taskId = data.task_id;
+      currentAnalyzeTaskId = taskId;
       const poll = async () => {
+        if (currentAnalyzeTaskId !== taskId) return;
         const r = await fetch(`/api/agent/tasks/${taskId}`);
         const t = await r.json();
         if (t.shots_preview) renderFilmstrip(t.shots_preview);
 
         if (t.status === "pending" || t.status === "running") {
-          setStatus("", t.message);
+          setStatus("", t.message, { showCopy: false, showCancel: true });
           return;
         }
         clearInterval(analyzeTimer);
         analyzeTimer = null;
+        currentAnalyzeTaskId = "";
 
+        if (t.status === "cancelled") {
+          setStatus("", t.message || "拆解任务已取消", { showCopy: false, showCancel: false });
+          return;
+        }
         if (t.status === "failed") {
-          setStatus("err", t.error || "拆解失败");
+          setStatus("err", t.error || "拆解失败", { showCopy: false, showCancel: false });
           return;
         }
         currentReportText = (t.result && t.result.final_answer) || "";
         currentGlobalAnchors = t.global_anchors || "";
         document.getElementById("fullReportPre").textContent = currentReportText;
-        renderPromptCards(t.shot_cards || []);
-        setStatus("ok", `逐帧拆解完成 · ${t.result.model} · 已自动保存`, true);
+        renderPromptCards(
+          t.shot_cards || [],
+          t.generated_images_by_shot || {},
+          t.generated_videos_by_shot || {},
+          t.muse_artifacts_by_shot || {}
+        );
+        setStatus("ok", `逐帧拆解完成 · ${t.result.model} · 已自动保存`, { showCopy: true, showCancel: false });
+        loadCsvVideos();
       };
 
       await poll();
-      analyzeTimer = setInterval(poll, 2200);
+      if (currentAnalyzeTaskId === taskId) {
+        analyzeTimer = setInterval(poll, 2200);
+      }
     }
 
     function copyFullReport() {
@@ -1597,7 +2350,43 @@
       copyText(currentReportText, "已复制完整拉片报告");
     }
 
-    /* ==================== 历史报告 ==================== */
+    /* ==================== 历史报告（完整还原关键帧胶片条与历史 Gemini 参考图） ==================== */
+    async function openHistoryReport(fileName, fallbackTitle = "") {
+      if (analyzeTimer) {
+        clearInterval(analyzeTimer);
+        analyzeTimer = null;
+      }
+      if (currentAnalyzeTaskId) {
+        fetch(`/api/agent/tasks/${encodeURIComponent(currentAnalyzeTaskId)}/cancel`, { method: "POST" }).catch(() => {});
+        currentAnalyzeTaskId = "";
+      }
+      const dr = await fetch(`/api/reports/${encodeURIComponent(fileName)}`);
+      const dd = await dr.json();
+      if (!dr.ok) return toast(dd.detail || "读取历史报告失败");
+
+      const report = dd.report || {};
+      const title = (report.video && report.video.title) || fallbackTitle || fileName;
+      currentReportText = report.final_answer || "";
+      currentGlobalAnchors = dd.global_anchors || "";
+      currentVideoMeta = {
+        film_id: (report.video && report.video.aweme_id) || fileName.replace(/\.json$/i, ""),
+        title,
+      };
+      currentSubView = "cards";
+      document.getElementById("fullRelayBox").style.display = "none";
+      document.getElementById("resultHeading").textContent = title.slice(0, 26) + (title.length > 26 ? "…" : "");
+      document.getElementById("fullReportPre").textContent = currentReportText;
+      switchView("current", document.querySelector('.view-switch button[data-view="current"]'));
+      renderFilmstrip(dd.shots_preview || null);
+      renderPromptCards(
+        dd.shot_cards || [],
+        dd.generated_images_by_shot || {},
+        dd.generated_videos_by_shot || {},
+        dd.muse_artifacts_by_shot || {}
+      );
+      setStatus("ok", `历史报告 · ${report.created_at || ""} · ${report.model || ""}`, { showCopy: true, showCancel: false });
+    }
+
     async function loadHistory() {
       const res = await fetch("/api/reports");
       const data = await res.json();
@@ -1617,24 +2406,7 @@
           </div>
           <span class="step-badge">查看</span>
         `;
-        item.onclick = async () => {
-          const dr = await fetch(`/api/reports/${encodeURIComponent(r.file_name)}`);
-          const dd = await dr.json();
-          if (!dr.ok) return toast("读取失败");
-          currentReportText = dd.report.final_answer || "";
-          currentGlobalAnchors = dd.global_anchors || "";
-          currentVideoMeta = {
-            film_id: (dd.report.video && dd.report.video.aweme_id) || r.file_name.replace(/\.json$/i, ""),
-            title: r.title || "",
-          };
-          document.getElementById("fullRelayBox").style.display = "none";
-          document.getElementById("resultHeading").textContent = r.title.slice(0, 26);
-          document.getElementById("fullReportPre").textContent = currentReportText;
-          renderPromptCards(dd.shot_cards || []);
-          renderFilmstrip(null);
-          setStatus("ok", `历史报告 · ${dd.report.created_at} · ${dd.report.model}`, true);
-          switchView("cards", document.querySelector('.view-switch button[data-view="cards"]'));
-        };
+        item.onclick = () => openHistoryReport(r.file_name, r.title);
         box.appendChild(item);
       });
     }
