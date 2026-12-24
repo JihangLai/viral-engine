@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import inspect
+import time
 import urllib.parse
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -113,14 +114,62 @@ class DOUYINClient(AbstractApiClient):
         headers = headers or self.headers
         return await self.request(method="POST", url=f"{self._host}{uri}", data=data, headers=headers)
 
-    @staticmethod
-    async def pong(browser_context: BrowserContext) -> bool:
-        _, cookie_dict = utils.convert_cookies(await browser_context.cookies())
-        return bool(
-            cookie_dict.get("sessionid")
-            or cookie_dict.get("sessionid_ss")
-            or cookie_dict.get("LOGIN_STATUS") == "1"
-        )
+    async def pong(self, browser_context: BrowserContext) -> bool:
+        """真实核验抖音登录态是否仍有效（同时检查未过期 sessionid 与页面是否弹出登录框/显示登录按钮）。"""
+        now_ts = time.time()
+        raw_cookies = await browser_context.cookies()
+        valid_session = False
+        for ck in raw_cookies:
+            name = str(ck.get("name") or "")
+            val = str(ck.get("value") or "").strip()
+            exp = ck.get("expires")
+            if name in ("sessionid", "sessionid_ss") and val:
+                if exp is None or exp <= 0 or float(exp) > now_ts + 60:
+                    valid_session = True
+                    break
+        if not valid_session:
+            utils.logger.info("[DOUYINClient.pong] 本地无有效未过期 sessionid，需要扫码登录。")
+            return False
+
+        # 二次核验页面真实 DOM 状态：若页面已弹出扫码/登录框或右上角仍为「登录」按钮，说明旧 Cookie 已在服务端失效
+        if self.playwright_page is not None:
+            try:
+                dom_state = await self.playwright_page.evaluate(
+                    """() => {
+                        const isVisible = (el) => {
+                            if (!el) return false;
+                            const st = window.getComputedStyle(el);
+                            if (!st || st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) === 0) return false;
+                            const r = el.getBoundingClientRect();
+                            return r.width > 10 && r.height > 10;
+                        };
+                        const loginDialog = document.querySelector("[id*='login-pannel'], [id*='login-full-panel'], [class*='web-login']");
+                        const hasDialog = isVisible(loginDialog);
+                        const btns = Array.from(document.querySelectorAll('button, a, p, span'));
+                        const hasLoginBtn = btns.some(el => {
+                            const t = (el.textContent || '').trim();
+                            if (t !== '登录') return false;
+                            const r = el.getBoundingClientRect();
+                            return isVisible(el) && r.top >= 0 && r.top <= 120 && r.width <= 160;
+                        });
+                        const hasScanText = Array.from(document.querySelectorAll('div, p, span, h1, h2, h3')).some(el => {
+                            const t = (el.textContent || '').trim();
+                            return (t === '扫码登录' || t.includes('打开抖音App') || t.includes('扫码登录更安全')) && isVisible(el);
+                        });
+                        return { hasDialog, hasLoginBtn, hasScanText };
+                    }"""
+                )
+                if isinstance(dom_state, dict) and (
+                    dom_state.get("hasDialog") or dom_state.get("hasLoginBtn") or dom_state.get("hasScanText")
+                ):
+                    utils.logger.info(
+                        f"[DOUYINClient.pong] 检测到页面处于未登录/需扫码状态（{dom_state}），本地旧 Cookie 已失效，切换为重新扫码登录。"
+                    )
+                    return False
+            except Exception as exc:
+                utils.logger.warning(f"[DOUYINClient.pong] 页面登录态 DOM 检查异常（继续按 Cookie 判定）: {exc}")
+
+        return True
 
     async def update_cookies(self, browser_context: BrowserContext):
         cookie_str, cookie_dict = utils.convert_cookies(await browser_context.cookies())

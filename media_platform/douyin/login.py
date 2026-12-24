@@ -31,12 +31,27 @@ class DouYinLogin(AbstractLogin):
         self.login_phone = login_phone
         self.scan_qrcode_time = 60
         self.cookie_str = cookie_str
+        self._stale_sessions: set[str] = set()
+
+    async def _snapshot_stale_sessions(self) -> None:
+        """记录进入扫码流程前浏览器内残存的旧（已失效）sessionid，防止被旧 Cookie 误判为刚登录成功而秒退。"""
+        try:
+            current_cookie = await self.browser_context.cookies()
+            _, cookie_dict = utils.convert_cookies(current_cookie)
+            for k in ("sessionid", "sessionid_ss"):
+                val = str(cookie_dict.get(k) or "").strip()
+                if val:
+                    self._stale_sessions.add(val)
+        except Exception:
+            pass
 
     async def begin(self):
         """
             Start login douyin website
             滑块中间页面的验证准确率不太OK... 如果没有特俗要求，建议不开抖音登录，或者使用cookies登录
         """
+        # 先记录当前已失效的旧 sessionid，避免 wait_for_login_with_qr_refresh 第 0 秒被旧 Cookie 骗过直接退出
+        await self._snapshot_stale_sessions()
 
         # popup login dialog
         await self.popup_login_dialog()
@@ -81,11 +96,40 @@ class DouYinLogin(AbstractLogin):
     async def _is_logged_in(self) -> bool:
         current_cookie = await self.browser_context.cookies()
         _, cookie_dict = utils.convert_cookies(current_cookie)
-        return (
-            cookie_dict.get("LOGIN_STATUS") == "1"
-            or bool(cookie_dict.get("sessionid"))
-            or bool(cookie_dict.get("sessionid_ss"))
+        sid = str(cookie_dict.get("sessionid") or "").strip()
+        sid_ss = str(cookie_dict.get("sessionid_ss") or "").strip()
+
+        # 必须是扫码后新拿到的 sessionid/sessionid_ss（排除进入登录前已失效的旧 Cookie）
+        has_fresh_session = (bool(sid) and sid not in self._stale_sessions) or (
+            bool(sid_ss) and sid_ss not in self._stale_sessions
         )
+        if not has_fresh_session:
+            # 若无 stale 基线且未出现登录弹窗，兼容纯 LOGIN_STATUS=1 场景
+            if not self._stale_sessions and cookie_dict.get("LOGIN_STATUS") == "1" and (sid or sid_ss):
+                has_fresh_session = True
+            else:
+                return False
+
+        # 再确认扫码弹窗已关闭，避免扫码刚触发中途误判
+        try:
+            still_in_dialog = await self.context_page.evaluate(
+                """() => {
+                    const isVisible = (el) => {
+                        if (!el) return false;
+                        const st = window.getComputedStyle(el);
+                        if (!st || st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) === 0) return false;
+                        const r = el.getBoundingClientRect();
+                        return r.width > 10 && r.height > 10;
+                    };
+                    const dlg = document.querySelector("[id*='login-pannel'], [id*='login-full-panel'], [class*='web-login']");
+                    return isVisible(dlg);
+                }"""
+            )
+            if still_in_dialog:
+                return False
+        except Exception:
+            pass
+        return True
 
     async def wait_for_login_with_qr_refresh(self, qr_file: Path, timeout_sec: int = 180) -> None:
         """轮询登录态，同时在等待期间每 3 秒刷新一次二维码/登录页截图供前端实时扫码。"""

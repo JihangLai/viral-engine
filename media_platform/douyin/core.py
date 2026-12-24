@@ -58,6 +58,17 @@ class DouYinCrawler(AbstractCrawler):
         self.sort_type = sort_type
         self.specified_id_list = list(specified_id_list or [])
 
+    async def _perform_qrcode_login(self) -> None:
+        login_obj = DouYinLogin(
+            login_type=self.login_type,
+            login_phone="",
+            browser_context=self.browser_context,
+            context_page=self.context_page,
+            cookie_str=config.COOKIES,
+        )
+        await login_obj.begin()
+        await self.dy_client.update_cookies(browser_context=self.browser_context)
+
     async def start(self) -> None:
         playwright_proxy_format, httpx_proxy_format = None, None
         if config.ENABLE_IP_PROXY:
@@ -104,15 +115,7 @@ class DouYinCrawler(AbstractCrawler):
             self.dy_client = await self.create_douyin_client(httpx_proxy_format)
             try:
                 if not await self.dy_client.pong(browser_context=self.browser_context):
-                    login_obj = DouYinLogin(
-                        login_type=self.login_type,
-                        login_phone="",
-                        browser_context=self.browser_context,
-                        context_page=self.context_page,
-                        cookie_str=config.COOKIES,
-                    )
-                    await login_obj.begin()
-                    await self.dy_client.update_cookies(browser_context=self.browser_context)
+                    await self._perform_qrcode_login()
                 crawler_type_var.set(self.crawler_type)
                 if self.crawler_type == "search":
                     await self.search()
@@ -186,6 +189,7 @@ class DouYinCrawler(AbstractCrawler):
         start_page = self.start_page
         aweme_list: List[str] = []
         page = 0
+        relogin_tried = False
         while (page - start_page + 1) * dy_limit_count <= config.CRAWLER_MAX_NOTES_COUNT:
             if page < start_page:
                 utils.logger.info(f"[DouYinCrawler.search] Skip {page}")
@@ -198,18 +202,28 @@ class DouYinCrawler(AbstractCrawler):
                                                                         publish_time=PublishTimeType.UNLIMITED
                                                                         )
             except DataFetchError:
+                if not relogin_tried and self.login_type == "qrcode":
+                    relogin_tried = True
+                    utils.logger.warning(f"[DouYinCrawler.search] 搜索请求失败，怀疑本地登录态已过期，自动唤起扫码重新登录...")
+                    await self._perform_qrcode_login()
+                    continue
                 utils.logger.error(f"[DouYinCrawler.search] search douyin keyword: {keyword} failed")
                 break
 
-            page += 1
-            if "data" not in posts_res:
-                utils.logger.error(f"[DouYinCrawler.search] search douyin keyword: {keyword} failed，账号也许被风控了。Response keys: {posts_res.keys()}")
+            if "data" not in posts_res or not posts_res.get("data"):
+                if not relogin_tried and self.login_type == "qrcode" and page == start_page:
+                    relogin_tried = True
+                    utils.logger.warning(
+                        f"[DouYinCrawler.search] 搜索返回空数据（keys={list(posts_res.keys())}），自动唤起扫码重新登录并重试..."
+                    )
+                    await self._perform_qrcode_login()
+                    continue
+                utils.logger.error(f"[DouYinCrawler.search] search douyin keyword: {keyword} failed，账号也许被风控或未登录。Response keys: {posts_res.keys()}")
                 break
 
+            page += 1
             data_list = posts_res.get("data")
             utils.logger.info(f"[DouYinCrawler.search] Received data length: {len(data_list) if data_list else 0}")
-            if not data_list:
-                utils.logger.info(f"[DouYinCrawler.search] Full response: {posts_res}")
 
             for post_item in data_list:
                 try:
