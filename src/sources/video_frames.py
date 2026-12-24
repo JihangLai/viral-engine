@@ -160,9 +160,9 @@ def extract_shots_from_stream_url(
     output_dir: str,
     aweme_id: str = "",
     sample_fps: float = 2.0,
-    hist_corr_threshold: float = 0.65,
+    hist_corr_threshold: float = 0.55,
     mad_threshold: float = 28.0,
-    min_shot_sec: float = 0.8,
+    min_shot_sec: float = 1.5,
     max_shots: int = 12,
     timeout_sec: int = 35,
     max_stream_sec: int = 180,
@@ -247,7 +247,10 @@ def extract_shots_from_stream_url(
         if prev_hist is not None and prev_gray is not None:
             corr = float(cv2.compareHist(prev_hist, curr_hist, cv2.HISTCMP_CORREL))
             mad = float(np.mean(cv2.absdiff(prev_gray, curr_gray)))
-            is_cut = (corr < hist_corr_threshold and mad > mad_threshold * 0.6) or (mad > mad_threshold * 1.4)
+            # 抗摇拍误切：必须色彩直方图相关性真实发生突变，避免手持摇拍同一场景被误切为 1 秒碎镜头
+            is_cut = (corr < hist_corr_threshold and mad > mad_threshold * 0.78) or (
+                corr < 0.35 and mad > mad_threshold * 0.5
+            )
             if is_cut and (idx - cut_indices[-1]) >= min_shot_frames:
                 cut_indices.append(idx)
         prev_hist = curr_hist

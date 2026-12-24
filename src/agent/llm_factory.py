@@ -12,6 +12,7 @@
 """
 from typing import Any, Dict, Optional
 
+import httpx
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_openai.chat_models import ChatOpenAI
 from pydantic import BaseModel, Field
@@ -34,6 +35,7 @@ class AgentModelConfig(BaseModel):
     temperature: float = 0.7
     max_tokens: int = 4096
     timeout: float = 120.0
+    bypass_proxy: bool = False
     extra_headers: Dict[str, str] = Field(default_factory=dict)
     extra_body: Dict[str, Any] = Field(default_factory=dict)
 
@@ -46,6 +48,7 @@ class AgentModelConfig(BaseModel):
         temperature: float = 0.7,
         max_tokens: int = 4096,
         timeout: float = 120.0,
+        bypass_proxy: Optional[bool] = None,
         extra_headers: Optional[Dict[str, str]] = None,
         extra_body: Optional[Dict[str, Any]] = None,
     ) -> "AgentModelConfig":
@@ -58,6 +61,7 @@ class AgentModelConfig(BaseModel):
             temperature=temperature,
             max_tokens=max_tokens,
             timeout=timeout,
+            bypass_proxy=secrets.LLM_BYPASS_PROXY if bypass_proxy is None else bool(bypass_proxy),
             extra_headers=dict(extra_headers or {}),
             extra_body=dict(extra_body or {}),
         )
@@ -166,5 +170,8 @@ def build_chat_model(config: AgentModelConfig) -> BaseChatModel:
         kwargs["default_headers"] = dict(config.extra_headers)
     if config.extra_body:
         kwargs["extra_body"] = dict(config.extra_body)
+    if config.bypass_proxy:
+        kwargs["http_client"] = httpx.Client(trust_env=False, timeout=config.timeout)
+        kwargs["http_async_client"] = httpx.AsyncClient(trust_env=False, timeout=config.timeout)
 
     return ChatOpenAI(**kwargs)

@@ -12,14 +12,16 @@
 import json
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Union
 
 from langchain.agents import AgentExecutor, create_react_agent
 from langchain.agents.output_parsers.react_single_input import ReActSingleInputOutputParser
 from langchain_core.agents import AgentAction, AgentFinish
 from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import HumanMessage
 from langchain_core.prompts import PromptTemplate
 from langchain_core.tools import BaseTool
 
@@ -212,8 +214,10 @@ class DouyinBreakdownAgent:
         shots_data: Dict[str, Any],
         focus: str = "",
         video_item: Optional[VideoItem] = None,
+        progress_callback: Optional[Callable[[str], None]] = None,
+        max_workers: int = 3,
     ) -> AgentRunResult:
-        """基于已完成镜头切分与关键帧抽取的结果，直接由多模态智能体逐镜头看帧输出拉片报告（避免重复拉流）。"""
+        """基于已完成镜头切分与逐秒抽帧的结果，并发执行多模态逐秒看帧并一次汇总输出精简拉片报告。"""
         compact_shots = [
             {
                 "shot_id": s.get("shot_id"),
@@ -232,6 +236,88 @@ class DouyinBreakdownAgent:
             }
             for s in shots_data.get("shots", [])
         ]
+
+        inspect_tool = next((t for t in self.tools if t.name == "inspect_shot_frames"), None)
+        if inspect_tool is None or not compact_shots:
+            raise RuntimeError("未找到多模态看帧工具或抽帧镜头列表为空，无法执行逐帧拆解。")
+
+        def _notify(msg: str) -> None:
+            if progress_callback is not None:
+                try:
+                    progress_callback(msg)
+                except Exception:
+                    pass
+
+        total_shots = len(compact_shots)
+        _notify(f"抽帧完成（共 {total_shots} 个镜头），正在并发调用多模态模型逐秒看帧（0/{total_shots}）...")
+
+        def _inspect_one(shot_obj: Dict[str, Any]) -> Dict[str, Any]:
+            tool_payload = json.dumps(
+                {
+                    "shot_id": shot_obj.get("shot_id"),
+                    "time_range": shot_obj.get("time_range"),
+                    "frame_paths": shot_obj.get("frame_paths", []),
+                },
+                ensure_ascii=False,
+            )
+            raw_obs = str(inspect_tool.invoke(tool_payload) or "")
+            try:
+                parsed = json.loads(raw_obs)
+            except Exception:
+                parsed = {"ok": False, "error": raw_obs[:300]}
+            return {
+                "shot_id": shot_obj.get("shot_id"),
+                "time_range": shot_obj.get("time_range"),
+                "duration_sec": shot_obj.get("duration_sec"),
+                "tool_input": tool_payload,
+                "raw_observation": raw_obs,
+                "parsed": parsed,
+            }
+
+        shot_results_by_id: Dict[Any, Dict[str, Any]] = {}
+        worker_cnt = max(1, min(int(max_workers or 3), total_shots))
+        done_cnt = 0
+        with ThreadPoolExecutor(max_workers=worker_cnt) as pool:
+            future_map = {pool.submit(_inspect_one, s): s for s in compact_shots}
+            for fut in as_completed(future_map):
+                res_item = fut.result()
+                shot_results_by_id[res_item["shot_id"]] = res_item
+                done_cnt += 1
+                _notify(f"多模态正在逐秒看帧（已完成 {done_cnt}/{total_shots} 镜）...")
+
+        ordered_results = [shot_results_by_id[s["shot_id"]] for s in compact_shots if s["shot_id"] in shot_results_by_id]
+        steps: List[AgentStepTrace] = []
+        obs_sections: List[str] = []
+        success_cnt = 0
+        for idx, item in enumerate(ordered_results, start=1):
+            parsed = item["parsed"]
+            steps.append(
+                AgentStepTrace(
+                    step=idx,
+                    tool="inspect_shot_frames",
+                    tool_input=item["tool_input"],
+                    log=f"并发逐秒看帧：镜头 {item['shot_id']} ({item['time_range']})",
+                    observation=item["raw_observation"],
+                )
+            )
+            if parsed.get("ok"):
+                success_cnt += 1
+                obs_sections.append(
+                    f"### 镜头 {int(item['shot_id']):02d} | {item['time_range']}（{item['duration_sec']}s）真实多模态看帧记录\n"
+                    f"{parsed.get('visual_observation', '')}"
+                )
+            else:
+                obs_sections.append(
+                    f"### 镜头 {int(item['shot_id']):02d} | {item['time_range']}（{item['duration_sec']}s）看帧失败\n"
+                    f"[画面不可见/模糊] 错误信息：{parsed.get('error', '未知错误')}"
+                )
+
+        if success_cnt == 0:
+            first_err = ordered_results[0]["parsed"].get("error", "多模态看帧全部失败") if ordered_results else "无有效镜头"
+            raise RuntimeError(f"多模态模型看帧失败（已终止，绝不凭标题脑补）：{first_err}")
+
+        _notify(f"全部 {total_shots} 个镜头看帧完成，正在汇总生成逐秒拆解时间轴与首帧生图词...")
+
         meta_block = ""
         if video_item is not None:
             meta_info = {
@@ -242,23 +328,50 @@ class DouyinBreakdownAgent:
                 "duration_str": video_item.duration_str,
             }
             meta_block = (
-                "\n附带抖音采集元数据（仅作背景参考，所有画面/景别/光影/运镜/每秒动作必须严格以逐帧真实观察结果为准，禁止脑补）：\n"
+                "\n【视频元数据（仅作背景参考，所有画面/景别/光影/运镜/每秒动作严格以上方真实看帧记录为准，严禁脑补）】\n"
                 f"{json.dumps(meta_info, ensure_ascii=False, indent=2)}\n"
             )
-        focus_line = f"\n补充拆解侧重点：{focus.strip()}" if focus.strip() else ""
-        query = (
-            "已完成该视频的镜头切换检测与逐秒（1fps）关键帧抽取，无需再重复调用 extract_video_shots。\n"
-            f"视频画幅与时长信息：{json.dumps(shots_data.get('video', {}), ensure_ascii=False)}\n"
-            f"已抽取的全部镜头与逐秒关键帧路径如下：\n{json.dumps(compact_shots, ensure_ascii=False, indent=2)}\n"
-            "请你严格按以下步骤完成拉片：\n"
-            "1. 对上方列出的每一个镜头，将完整的 frame_paths 传入 inspect_shot_frames 逐秒查看全部真实画面（绝不跳过任何镜头或任何秒数，也绝不脑补未看到的细节）；\n"
-            "2. 汇总全部镜头的逐秒真实视觉观察结果，严格按照全局一致性锚点与逐镜头深度拆解格式输出最终报告——"
-            "每个镜头必须包含完整的「逐秒拆解时间轴（Per-Second Breakdown）」（按 1 秒步长连续覆盖起止全段，不得跳秒），"
-            "且在「图生视频动态词（I2V 中/英文）」中按秒时间轴分段（如 [0s-1s] ...; [1s-2s] ...）编写动作与运镜提示词。"
+        focus_line = f"\n【补充拆解侧重点】{focus.strip()}\n" if focus.strip() else ""
+
+        synthesis_prompt = (
+            "你是一位资深的抖音爆款短视频拉片导演兼 AI 视觉提示词逆向工程师。\n"
+            "下方已提供全片每个镜头的真实逐秒多模态视觉观察记录。请你严格遵守「所见即所得、严禁脑补、禁用空洞虚词」原则，"
+            "直接按以下精简双输出 Markdown 格式汇总最终拉片报告（严禁输出 Thought/Action，严禁输出多维度反推清单、剪辑备注或 I2V 段落）：\n\n"
+            "## 一、全片概览与全局一致性锚点（Global Consistency Bible）\n"
+            "- **视频基础信息**：总时长 | 镜头总数 | 平均单镜时长 | 画面比例 | 核心节奏特征\n"
+            "- **核心视觉流派与影调**：...\n"
+            "- **固定主角锚点（Character Anchor，后续镜头强制复用）**：`...`\n"
+            "- **固定场景锚点（Environment Anchor，如适用）**：`...`\n\n"
+            "## 二、逐镜头拆解（Shot-by-Shot Breakdown）\n\n"
+            "### 镜头 01 | `00:00.0 - 00:04.0`（4.0s）\n"
+            "- **逐秒拆解时间轴（Per-Second Breakdown）**：\n"
+            "  - `00:00 - 00:01`（第 1 秒）：主体与画面：... | 动作与动态：... | 运镜与景别：... | 光影/字幕/节奏：...\n"
+            "  - （严格按 1 秒步长连续写到该镜头最后一秒，不得跳秒或合并）\n"
+            "- **首帧生图提示词（T2I - 英文）**：\n"
+            "  纯英文首帧静态生图提示词正文（融合全局锚点、主体细节、前中远景置景、焦段景深、光源色温与真实胶片质感，锁定第 1 秒静态画面，不含动态词，末尾附 `--ar 9:16`）\n"
+            "- **首帧生图提示词（T2I - 中文）**：\n"
+            "  纯中文首帧静态生图提示词正文\n\n"
+            f"【视频基础参数】\n{json.dumps(shots_data.get('video', {}), ensure_ascii=False)}\n"
             f"{meta_block}"
             f"{focus_line}"
+            "\n【全片各镜头真实逐秒视觉观察记录】\n\n"
+            + "\n\n".join(obs_sections)
         )
-        return self.run(query=query, video=video_item)
+
+        resp = self.llm.invoke([HumanMessage(content=synthesis_prompt)])
+        final_answer = str(getattr(resp, "content", "") or "").strip()
+        if not final_answer:
+            raise RuntimeError("多模态模型汇总返回空内容，请检查模型配额或重试。")
+
+        return AgentRunResult(
+            mode=self.config.mode,
+            model=self.config.model,
+            query=f"并发逐秒看帧拉片（共 {total_shots} 镜）",
+            final_answer=final_answer,
+            video=video_item,
+            steps=steps,
+            raw_output={"output": final_answer, "step_count": len(steps), "parallel_vision": True},
+        )
 
     def analyze_video(self, video: VideoItem, focus: str = "", stream_extract: bool = False) -> AgentRunResult:
         """针对已知 `VideoItem` 发起拆解（通过 ffmpeg 一步直连拉流抽帧，零 MP4 落盘）。"""
@@ -286,9 +399,9 @@ class DouyinBreakdownAgent:
         }
         focus_line = f"\n补充拆解侧重点：{focus.strip()}" if focus.strip() else ""
         query = (
-            "请对以下抖音视频执行专业拉片与精确到每秒的 AI 视觉提示词逆向拆解。"
+            "请对以下抖音视频执行精简逐秒拉片拆解。"
             "请先调用 extract_video_shots（直接传 aweme_id 或 play_url，由 ffmpeg 直连拉流一步逐秒抽帧），"
-            "再逐镜头调用 inspect_shot_frames 完整看帧，输出包含逐秒拆解时间轴与按秒编排 I2V 提示词的完整报告：\n"
+            "再逐镜头调用 inspect_shot_frames 完整看帧，每个镜头仅输出「逐秒拆解时间轴」与「首帧生图提示词（T2I 中/英文）」：\n"
             f"{json.dumps(payload, ensure_ascii=False, indent=2)}"
             f"{focus_line}"
         )
@@ -304,7 +417,7 @@ class DouyinBreakdownAgent:
             f"请对抖音视频「{target}」执行真实逐镜头、精确到每秒的拉片拆解：\n"
             f"1. 先调用 extract_video_shots 并传入「{target}」，由 ffmpeg 带请求头直连拉流一步完成镜头切分与逐秒（1fps）抽帧（零 MP4 下载）；\n"
             "2. 对拆出的每一个镜头逐个调用 inspect_shot_frames 完整查看全部逐秒画面；\n"
-            "3. 严格按照全局一致性锚点与逐镜头深度拆解格式输出完整报告，每个镜头必须包含完整的「逐秒拆解时间轴（Per-Second Breakdown）」以及按秒编排的中英文 T2I/I2V 提示词。"
+            "3. 严格按照全局一致性锚点与精简拆解格式输出报告，每个镜头仅保留「逐秒拆解时间轴（Per-Second Breakdown）」与「首帧生图提示词（T2I 中/英文）」两部分。"
             f"{focus_line}"
         )
         return self.run(query=query)

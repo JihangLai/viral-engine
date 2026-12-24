@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
 from .base import VideoSource
 from .douyin_crawler import DouyinCrawlerSource
+from .gemini_image import (
+    GeminiImageError,
+    GeminiImageGenerator,
+    compose_t2i_prompt,
+)
 from .muse_relay import (
     MuseRelayClient,
     MuseRelayError,
@@ -17,6 +22,9 @@ from .video_frames import (
 __all__ = [
     "VideoSource",
     "DouyinCrawlerSource",
+    "GeminiImageError",
+    "GeminiImageGenerator",
+    "compose_t2i_prompt",
     "MuseRelayClient",
     "MuseRelayError",
     "build_relay_prompt",

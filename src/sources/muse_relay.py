@@ -90,20 +90,15 @@ def _format_single_shot_section(
         f"### {title}（第 {shot_index}/{total_shots} 镜）",
     ]
     if per_second:
-        lines.append("【逐秒拆解时间轴】")
+        lines.append("【最终生成提示词（逐秒拆解时间轴 · 核心执行依据）】")
         lines.append(per_second)
-    if t2i_en:
-        lines.append("【首帧生图提示词（T2I - 英文）】")
-        lines.append(t2i_en)
-    if t2i_zh:
-        lines.append("【首帧生图提示词（T2I - 中文）】")
-        lines.append(t2i_zh)
-    if i2v_en:
-        lines.append("【逐秒图生视频动态词（I2V - 英文）】")
-        lines.append(i2v_en)
-    if i2v_zh:
-        lines.append("【逐秒图生视频动态词（I2V - 中文）】")
-        lines.append(i2v_zh)
+    else:
+        # 仅兼容无逐秒时间轴的旧版历史报告，自动兜底使用 T2I / I2V
+        fallback_parts = [p for p in (t2i_zh or t2i_en, i2v_zh or i2v_en) if p]
+        if fallback_parts:
+            lines.append("【最终生成提示词（旧报告兼容回退）】")
+            lines.extend(fallback_parts)
+
     lines.append("【首尾帧与镜头连贯性要求】")
     lines.append(continuity_note)
     return "\n".join(lines)
@@ -121,7 +116,7 @@ def build_relay_prompt(
     extra_note: str = "",
     req_id: str = "",
 ) -> str:
-    """将拆解后的结构化提示词打包为面向 Muse 云电脑执行的标准任务指令。"""
+    """将「逐秒拆解时间轴」作为核心最终提示词打包为面向 Muse / 视频生成模型执行的标准任务指令。"""
     is_full = scope == "full"
     header_title = (
         f"【全片多镜头生成任务】{video_title or film_id or '抖音拉片复刻项目'}"
@@ -131,7 +126,7 @@ def build_relay_prompt(
 
     parts: List[str] = [
         header_title,
-        "请严格按照以下由本地多模态模型逐秒拉片产出的结构化提示词，执行首帧生图（T2I）与图生视频（I2V）生成任务：",
+        "请直接以以下由本地多模态模型产出的「逐秒拆解时间轴」作为最终生成提示词，严格按每一秒的主体画面、动作动态、运镜景别与光影节奏还原生成（首帧取第 1 秒状态，视频动态按每秒时间轴连续演绎）：",
     ]
     if film_id:
         parts.append(f"- 关联作品 ID：`{film_id}`")
