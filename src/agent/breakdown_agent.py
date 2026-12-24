@@ -12,6 +12,7 @@
 import json
 import os
 import re
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
@@ -31,6 +32,10 @@ from src.agent.tools import build_douyin_tools
 from src.domain.models import AgentCallMode, AgentRunResult, AgentStepTrace, VideoItem
 from src.sources.douyin_crawler import DouyinCrawlerSource
 from src.sources.video_frames import extract_douyin_stream_shots
+
+
+class AnalyzeCancelledError(RuntimeError):
+    """用户手动取消拆解任务时抛出，用于安全中断并发看帧与汇总流程。"""
 
 
 def _safe_filename(text: str, max_len: int = 32) -> str:
@@ -216,8 +221,14 @@ class DouyinBreakdownAgent:
         video_item: Optional[VideoItem] = None,
         progress_callback: Optional[Callable[[str], None]] = None,
         max_workers: int = 3,
+        cancel_event: Optional[threading.Event] = None,
     ) -> AgentRunResult:
         """基于已完成镜头切分与逐秒抽帧的结果，并发执行多模态逐秒看帧并一次汇总输出精简拉片报告。"""
+        def _check_cancel() -> None:
+            if cancel_event is not None and cancel_event.is_set():
+                raise AnalyzeCancelledError("拆解任务已手动取消。")
+
+        _check_cancel()
         compact_shots = [
             {
                 "shot_id": s.get("shot_id"),
@@ -252,6 +263,7 @@ class DouyinBreakdownAgent:
         _notify(f"抽帧完成（共 {total_shots} 个镜头），正在并发调用多模态模型逐秒看帧（0/{total_shots}）...")
 
         def _inspect_one(shot_obj: Dict[str, Any]) -> Dict[str, Any]:
+            _check_cancel()
             tool_payload = json.dumps(
                 {
                     "shot_id": shot_obj.get("shot_id"),
@@ -261,6 +273,7 @@ class DouyinBreakdownAgent:
                 ensure_ascii=False,
             )
             raw_obs = str(inspect_tool.invoke(tool_payload) or "")
+            _check_cancel()
             try:
                 parsed = json.loads(raw_obs)
             except Exception:
@@ -277,13 +290,22 @@ class DouyinBreakdownAgent:
         shot_results_by_id: Dict[Any, Dict[str, Any]] = {}
         worker_cnt = max(1, min(int(max_workers or 3), total_shots))
         done_cnt = 0
-        with ThreadPoolExecutor(max_workers=worker_cnt) as pool:
+        pool = ThreadPoolExecutor(max_workers=worker_cnt)
+        try:
             future_map = {pool.submit(_inspect_one, s): s for s in compact_shots}
             for fut in as_completed(future_map):
+                if cancel_event is not None and cancel_event.is_set():
+                    for pending_fut in future_map:
+                        pending_fut.cancel()
+                    raise AnalyzeCancelledError("拆解任务已手动取消。")
                 res_item = fut.result()
                 shot_results_by_id[res_item["shot_id"]] = res_item
                 done_cnt += 1
                 _notify(f"多模态正在逐秒看帧（已完成 {done_cnt}/{total_shots} 镜）...")
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+
+        _check_cancel()
 
         ordered_results = [shot_results_by_id[s["shot_id"]] for s in compact_shots if s["shot_id"] in shot_results_by_id]
         steps: List[AgentStepTrace] = []
@@ -333,32 +355,54 @@ class DouyinBreakdownAgent:
             )
         focus_line = f"\n【补充拆解侧重点】{focus.strip()}\n" if focus.strip() else ""
 
+        video_info = shots_data.get("video") or {}
+        real_ar = str(video_info.get("aspect_ratio") or "9:16").strip() or "9:16"
+        real_w = video_info.get("width") or ""
+        real_h = video_info.get("height") or ""
+        ar_desc = f"{real_ar}（{real_w}×{real_h}）" if (real_w and real_h) else real_ar
+
         synthesis_prompt = (
-            "你是一位资深的抖音爆款短视频拉片导演兼 AI 视觉提示词逆向工程师。\n"
-            "下方已提供全片每个镜头的真实逐秒多模态视觉观察记录。请你严格遵守「所见即所得、严禁脑补、禁用空洞虚词」原则，"
-            "直接按以下精简双输出 Markdown 格式汇总最终拉片报告（严禁输出 Thought/Action，严禁输出多维度反推清单、剪辑备注或 I2V 段落）：\n\n"
+            "你是一位精通电影视听语言、摄影机物理规律与 AI 图/视频生成模型（Gemini/Kling/Veo/Runway/Seedance）提示词语法的资深短视频编导。\n"
+            "下方已提供全片每个镜头的真实逐帧摄影视觉取证记录。你的核心目标不是写人类体检报表，而是产出**能够让 AI 生图与视频生成模型高还原度复刻原片质感、构图比例与运镜节奏的导演级执行提示词**。\n\n"
+            "【核心编导铁律（违反任意一条都将导致复刻严重失真，必须严格执行）】\n"
+            f"1. **真实画幅强锁定**：本片实测画幅为 `{ar_desc}`，所有构图描述与英文 T2I 末尾参数必须严格使用 `--ar {real_ar}`，严禁擅自改成其他比例。\n"
+            "2. **尊重真实拍摄载体**：若原片是手机手持纪实/日常广角实拍，就如实描述手机/微单写实广角与全景深，严禁无脑套用 `35mm film grain`、`shallow depth of field`、`cinematic blockbuster` 等假电影词导致失真。\n"
+            "3. **纯正向视觉语言（禁用否定词与表格噪声）**：\n"
+            "   - 严禁在提示词中出现 `主体与画面：| 动作与动态：| 运镜与景别：| 光影/字幕/节奏：` 等表格字段名和竖线分隔符 `|`；\n"
+            "   - 严禁出现 `无字幕、无暖光、无硬影、无新增元素、光线无变化、no text、no people、no warm light` 等任何否定词或流水账废话（扩散模型会反向画出否定词）；全文只陈述画面中真实存在的光影、主体与运动。\n"
+            "4. **运镜与景物位移物理自洽**：严格遵循摄影机物理规律（相机左摇 Pan Left 时静止景物向右移；相机右摇 Pan Right 时静止景物向左移；推近时主体占比增大；拉远时主体占比缩小、视野变宽），绝不允许写出方向互相矛盾的描述。\n"
+            "5. **按运镜节拍组织时间轴（Shot Beats）**：\n"
+            "   - 若单镜头 ≤ 5 秒：用 1~2 个紧凑的时间节拍段写出完整连贯的「起幅构图 → 运镜与主体动态 → 落幅收束」；\n"
+            "   - 若单镜头 > 5 秒：按运镜方向拐点、景别变化或 `[镜头硬切点]` 拆分为 2~4 个 **2~5 秒的连续节拍段**（如 `00:00 - 00:04`、`00:04 - 00:09`、`00:09 - 00:13`），合并同一匀速运镜下的重复秒，用流畅导演自然语言写出相机运动轨迹、速度感（极缓/匀速/渐缓）、主体位移与环境微动（微风、雾气、水波），严禁机械逐秒重复抄写同一动作。\n"
+            "6. **首帧主体提纯与几何坐标定量**：\n"
+            "   - 首帧生图提示词（T2I）必须严格按五段语序撰写：①真实拍摄载体、机位高度与景别 → ②真实画幅与九宫格几何构图（地平线位置 + 核心主体方位与占画幅百分比） → ③核心主体形态/材质/服饰细节 → ④前中远三层空间层次 → ⑤主光源方向、真实色板、反差与景深；\n"
+            "   - 若第 0 秒为起幅模糊、黑帧或边缘杂物遮挡，优先锁定该镜头前 1~2 秒最清晰代表性的核心构图作为首帧，不让边缘路灯/电线杆/路人抢占主体权重。\n\n"
+            "请严格按以下 Markdown 格式直接输出最终报告（严禁输出 Thought/Action，严禁增删字段标题）：\n\n"
             "## 一、全片概览与全局一致性锚点（Global Consistency Bible）\n"
-            "- **视频基础信息**：总时长 | 镜头总数 | 平均单镜时长 | 画面比例 | 核心节奏特征\n"
-            "- **核心视觉流派与影调**：...\n"
+            f"- **视频基础信息**：总时长 | 镜头总数 | 平均单镜时长 | 画面比例 {ar_desc} | 拍摄载体与核心节奏\n"
+            "- **核心视觉流派与影调**：真实拍摄载体、色板构成、主光源方向与反差特征（纯正向陈述）\n"
             "- **固定主角锚点（Character Anchor，后续镜头强制复用）**：`...`\n"
             "- **固定场景锚点（Environment Anchor，如适用）**：`...`\n\n"
             "## 二、逐镜头拆解（Shot-by-Shot Breakdown）\n\n"
-            "### 镜头 01 | `00:00.0 - 00:04.0`（4.0s）\n"
+            "### 镜头 01 | `00:00.0 - 00:05.0`（5.0s）\n"
             "- **逐秒拆解时间轴（Per-Second Breakdown）**：\n"
-            "  - `00:00 - 00:01`（第 1 秒）：主体与画面：... | 动作与动态：... | 运镜与景别：... | 光影/字幕/节奏：...\n"
-            "  - （严格按 1 秒步长连续写到该镜头最后一秒，不得跳秒或合并）\n"
+            f"  【全镜基调】一句话锁定本镜真实拍摄载体（如 {real_ar} 手机写实/风光稳定器实拍）、主光源色板与整体运动节奏。\n"
+            "  - `00:00 - 00:03`（起幅与主运镜）：流畅自然语言描述起幅景别与主体位置占比，紧接经物理校验的相机运镜方向与速度感、主体动作及环境次级微动。\n"
+            "  - `00:03 - 00:05`（中后段与落幅）：自然衔接上一段画面，描述运镜拐点或持续变化后的落幅构图与主体最终位置占比。\n"
             "- **首帧生图提示词（T2I - 英文）**：\n"
-            "  纯英文首帧静态生图提示词正文（融合全局锚点、主体细节、前中远景置景、焦段景深、光源色温与真实胶片质感，锁定第 1 秒静态画面，不含动态词，末尾附 `--ar 9:16`）\n"
+            f"  纯英文正向静态首帧提示词正文（严格遵循五段摄影机精确构图公式，含真实拍摄载体、{real_ar} 构图比例、地平线与核心主体占比%、材质细节、前中远层次与真实光色，绝不含否定词与动态词，末尾附 `--ar {real_ar}`）\n"
             "- **首帧生图提示词（T2I - 中文）**：\n"
-            "  纯中文首帧静态生图提示词正文\n\n"
-            f"【视频基础参数】\n{json.dumps(shots_data.get('video', {}), ensure_ascii=False)}\n"
+            f"  与上方英文严格一一对应的纯中文正向静态首帧提示词正文（末尾附 `--ar {real_ar}`）\n\n"
+            f"【视频基础参数】\n{json.dumps(video_info, ensure_ascii=False)}\n"
             f"{meta_block}"
             f"{focus_line}"
-            "\n【全片各镜头真实逐秒视觉观察记录】\n\n"
+            "\n【全片各镜头真实摄影视觉取证记录】\n\n"
             + "\n\n".join(obs_sections)
         )
 
+        _check_cancel()
         resp = self.llm.invoke([HumanMessage(content=synthesis_prompt)])
+        _check_cancel()
         final_answer = str(getattr(resp, "content", "") or "").strip()
         if not final_answer:
             raise RuntimeError("多模态模型汇总返回空内容，请检查模型配额或重试。")
@@ -426,8 +470,9 @@ class DouyinBreakdownAgent:
     def save_report(
         result: AgentRunResult,
         output_dir: Optional[str] = None,
+        shots_preview: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, str]:
-        """将拆解报告与推理轨迹持久化到本地 Markdown 与 JSON 文件。"""
+        """将拆解报告、推理轨迹与关键帧预览元数据持久化到本地 Markdown 与 JSON 文件。"""
         target_dir = output_dir or str(Path(__file__).resolve().parents[2] / "data" / "breakdown_reports")
         os.makedirs(target_dir, exist_ok=True)
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -460,7 +505,32 @@ class DouyinBreakdownAgent:
 
         with open(md_path, "w", encoding="utf-8") as f:
             f.write("\n".join(md_lines))
+
+        payload = result.model_dump()
+        if shots_preview and shots_preview.get("shots"):
+            payload["shots_preview"] = {
+                "ok": True,
+                "shot_count": shots_preview.get("shot_count", len(shots_preview.get("shots", []))),
+                "video": shots_preview.get("video", {}),
+                "shots": [
+                    {
+                        "shot_id": s.get("shot_id"),
+                        "time_range": s.get("time_range", ""),
+                        "duration_sec": s.get("duration_sec", 0),
+                        "frames": [
+                            {
+                                "stage": fr.get("stage", ""),
+                                "timestamp_sec": fr.get("timestamp_sec", 0),
+                                "image_url": fr.get("image_url", ""),
+                                "image_path": fr.get("image_path", ""),
+                            }
+                            for fr in s.get("frames", [])
+                        ],
+                    }
+                    for s in shots_preview.get("shots", [])
+                ],
+            }
         with open(json_path, "w", encoding="utf-8") as f:
-            f.write(result.model_dump_json(indent=2))
+            json.dump(payload, f, ensure_ascii=False, indent=2)
 
         return {"markdown": md_path, "json": json_path}

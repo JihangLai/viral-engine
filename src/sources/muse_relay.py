@@ -14,6 +14,8 @@ Tailscale Muse 文件接力客户端模块（文件接力 + SSH + Hook 规范）
 import json
 import os
 import re
+import shutil
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -115,8 +117,9 @@ def build_relay_prompt(
     prev_shot_title: str = "",
     extra_note: str = "",
     req_id: str = "",
+    aspect_ratio: str = "",
 ) -> str:
-    """将「逐秒拆解时间轴」作为核心最终提示词打包为面向 Muse / 视频生成模型执行的标准任务指令。"""
+    """将编导级导演运镜时间轴作为核心最终提示词打包为面向 Muse / 视频生成模型执行的标准任务指令。"""
     is_full = scope == "full"
     header_title = (
         f"【全片多镜头生成任务】{video_title or film_id or '抖音拉片复刻项目'}"
@@ -124,10 +127,14 @@ def build_relay_prompt(
         else f"【单镜头生成任务】{video_title or film_id or '抖音拉片复刻项目'} - {str((shot or {}).get('title') or f'镜头 {shot_index:02d}')}"
     )
 
+    ar_clean = (aspect_ratio or "").strip()
+    ar_clause = f"（目标画幅严格锁定 `{ar_clean}`）" if ar_clean else ""
     parts: List[str] = [
         header_title,
-        "请直接以以下由本地多模态模型产出的「逐秒拆解时间轴」作为最终生成提示词，严格按每一秒的主体画面、动作动态、运镜景别与光影节奏还原生成（首帧取第 1 秒状态，视频动态按每秒时间轴连续演绎）：",
+        f"请直接以以下编导级时间轴导演脚本作为核心视觉执行依据{ar_clause}，严格还原真实拍摄载体质感、画面构图占比、物理一致的运镜方向与节拍节奏：",
     ]
+    if ar_clean:
+        parts.append(f"- 目标画幅比例：`{ar_clean}`")
     if film_id:
         parts.append(f"- 关联作品 ID：`{film_id}`")
     if req_id:
@@ -241,8 +248,9 @@ class MuseRelayClient:
         workspace_root: Optional[str] = None,
         active_file: Optional[str] = None,
         context_file: Optional[str] = None,
+        attachment_paths: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
-        """按规范将请求原子写入 `inbox/req-<id>.json`（先写临时文件 + fsync + os.replace）。"""
+        """按规范将请求（及可选首帧参考图附件）原子写入 `inbox/req-<id>.json`（先写临时文件 + fsync + os.replace）。"""
         prompt_text = (prompt or "").strip()
         if not prompt_text:
             raise MuseRelayError("推送给 Muse 的提示词内容不能为空。")
@@ -251,6 +259,32 @@ class MuseRelayClient:
         rid = validate_relay_id(req_id or f"pane-{uuid.uuid4().hex[:12]}")
         created_at = _utc_now_iso()
 
+        # 接力 v2：若携带本镜已定稿首帧参考图，原子复制到 inbox/assets/ 并在请求中声明附件路径
+        attached_rel: List[str] = []
+        if attachment_paths:
+            assets_dir = dirs["inbox"] / "assets"
+            assets_dir.mkdir(parents=True, exist_ok=True)
+            for idx_a, raw_p in enumerate(attachment_paths, start=1):
+                src_p = Path(str(raw_p or ""))
+                if not src_p.is_file() or src_p.stat().st_size <= 0:
+                    continue
+                ext = src_p.suffix.lower() or ".png"
+                dst_name = f"{rid}_ref{idx_a}{ext}"
+                dst_path = assets_dir / dst_name
+                tmp_asset = assets_dir / f".tmp-{dst_name}-{uuid.uuid4().hex[:4]}"
+                try:
+                    shutil.copy2(src_p, tmp_asset)
+                    os.replace(tmp_asset, dst_path)
+                    attached_rel.append(f"inbox/assets/{dst_name}")
+                except Exception:
+                    tmp_asset.unlink(missing_ok=True)
+
+        if attached_rel:
+            prompt_text = (
+                f"【已附带首帧参考图】`{', '.join(attached_rel)}`（请优先以该首帧图作为起始画面生成视频，保持主体与构图一致）\n\n"
+                + prompt_text
+            )
+
         payload: Dict[str, Any] = {
             "id": rid,
             "createdAt": created_at,
@@ -258,6 +292,8 @@ class MuseRelayClient:
             "answerLanguage": (answer_language or self.answer_language or "zh").strip(),
             "source": (source or self.source or "pane").strip(),
         }
+        if attached_rel:
+            payload["attachments"] = attached_rel
         ws = self.workspace_root if workspace_root is None else workspace_root.strip()
         if ws:
             payload["workspaceRoot"] = ws
@@ -287,8 +323,50 @@ class MuseRelayClient:
             "createdAt": created_at,
             "paused": self.is_paused(),
             "request_file": target_path.name,
+            "attachments": attached_rel,
             "prompt_length": len(prompt_text),
         }
+
+    def cancel_queued_request(self, req_id: str) -> Dict[str, Any]:
+        """将滞留在 inbox/ 中的待处理请求安全移入 archive/（加 cancelled- 前缀），避免死单堆积且不丢失记录。"""
+        rid = validate_relay_id(req_id)
+        dirs = self.ensure_layout()
+        inbox_path = dirs["inbox"] / f"req-{rid}.json"
+        if not inbox_path.is_file():
+            return {"ok": False, "id": rid, "message": "该请求已不在 inbox 排队队列中。"}
+        dst_path = dirs["archive"] / f"cancelled-req-{rid}.json"
+        os.replace(inbox_path, dst_path)
+        return {"ok": True, "id": rid, "status": "cancelled", "archived_as": dst_path.name}
+
+    def find_artifacts_for_film(self, film_id: str) -> Dict[str, List[Dict[str, Any]]]:
+        """按 film_id 关联扫描 artifacts/ 下各镜号历史 Muse 回传的图片/视频成品（按时间倒序）。"""
+        if not self.configured:
+            return {}
+        slug = _sanitize_slug(film_id, fallback="", max_len=16)
+        if not slug:
+            return {}
+        art_root = self._require_dir() / "artifacts"
+        if not art_root.is_dir():
+            return {}
+        pat = re.compile(rf"^shot-{re.escape(slug)}-(\d+)-", re.I)
+        grouped: Dict[str, List[Dict[str, Any]]] = {}
+        for sub in sorted(art_root.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+            if not sub.is_dir():
+                continue
+            m = pat.match(sub.name)
+            if not m:
+                continue
+            shot_no = str(int(m.group(1)))
+            media_items = [a for a in self.list_artifacts(sub.name) if a.get("kind") in ("image", "video")]
+            if not media_items:
+                continue
+            grouped.setdefault(shot_no, []).append(
+                {
+                    "req_id": sub.name,
+                    "artifacts": media_items,
+                }
+            )
+        return grouped
 
     def list_artifacts(self, req_id: str) -> List[Dict[str, Any]]:
         """扫描 `artifacts/<id>/` 下由 Muse 回传的媒体成品（向前兼容）。"""
@@ -362,10 +440,12 @@ class MuseRelayClient:
             answer = str(data.get("answer") or "")
             answered_at = str(data.get("answeredAt") or "")
             is_err = answer.lstrip().upper().startswith("ERROR:")
+            hook_restricted = bool(is_err and ("403" in answer or "事件钩子" in answer or "定时任务" in answer))
             return {
                 "ok": True,
                 "id": rid,
                 "status": "failed" if is_err else "completed",
+                "hook_restricted": hook_restricted,
                 "paused": paused,
                 "answeredAt": answered_at,
                 "answer": answer,
@@ -389,15 +469,34 @@ class MuseRelayClient:
                 created_at = str(req_data.get("createdAt") or "")
             except Exception:
                 pass
+            elapsed_sec = max(0, int(time.time() - inbox_path.stat().st_mtime))
+            stalled = elapsed_sec >= 600
+            stage_msg = ""
+            st_file = root / "status" / f"st-{rid}.json"
+            if st_file.is_file():
+                try:
+                    st_data = json.loads(st_file.read_text(encoding="utf-8"))
+                    stage_msg = str(st_data.get("message") or "").strip()
+                except Exception:
+                    pass
             return {
                 "ok": True,
                 "id": rid,
                 "status": "queued",
                 "paused": paused,
+                "stalled": stalled,
+                "elapsed_sec": elapsed_sec,
                 "createdAt": created_at,
-                "message": "接力当前处于暂停状态（control.json paused=true）"
-                if paused
-                else "已投递至 inbox，等待 Muse 云电脑唤醒与回复（分钟级异步）...",
+                "message": stage_msg
+                or (
+                    "接力当前处于暂停状态（control.json paused=true）"
+                    if paused
+                    else (
+                        f"已滞留排队超过 {elapsed_sec // 60} 分钟，可点击移出队列或改用多模态 API 直接生成"
+                        if stalled
+                        else "已投递至 inbox，等待 Muse 云电脑唤醒与回复（分钟级异步）..."
+                    )
+                ),
                 "artifacts": artifacts,
             }
 

@@ -39,6 +39,35 @@ def _compute_hsv_hist(frame: np.ndarray) -> np.ndarray:
     return hist
 
 
+def _detect_standard_aspect_ratio(width: int, height: int) -> str:
+    """根据解码后的真实宽高比匹配最接近的常见标准画幅比例，避免横屏/方图误判。"""
+    if width <= 0 or height <= 0:
+        return "9:16"
+    ratio = width / float(height)
+    candidates = [
+        ("9:16", 9.0 / 16.0),
+        ("3:4", 3.0 / 4.0),
+        ("4:5", 4.0 / 5.0),
+        ("1:1", 1.0),
+        ("4:3", 4.0 / 3.0),
+        ("16:9", 16.0 / 9.0),
+        ("21:9", 21.0 / 9.0),
+    ]
+    return min(candidates, key=lambda pair: abs(ratio - pair[1]))[0]
+
+
+def _compute_struct_corr(prev_gray: np.ndarray, curr_gray: np.ndarray) -> float:
+    """计算两帧缩放灰度图的空间结构相关系数（能捕捉同色调下近景切全景等构图突变）。"""
+    a = prev_gray.astype(np.float32).ravel()
+    b = curr_gray.astype(np.float32).ravel()
+    a = a - float(np.mean(a))
+    b = b - float(np.mean(b))
+    denom = float(np.linalg.norm(a) * np.linalg.norm(b))
+    if denom < 1e-5:
+        return 1.0
+    return float(np.dot(a, b) / denom)
+
+
 def _format_time_range(start_sec: float, end_sec: float) -> str:
     return f"{int(start_sec // 60):02d}:{start_sec % 60:04.1f} - {int(end_sec // 60):02d}:{end_sec % 60:04.1f}"
 
@@ -162,7 +191,7 @@ def extract_shots_from_stream_url(
     sample_fps: float = 2.0,
     hist_corr_threshold: float = 0.55,
     mad_threshold: float = 28.0,
-    min_shot_sec: float = 1.5,
+    min_shot_sec: float = 1.0,
     max_shots: int = 12,
     timeout_sec: int = 35,
     max_stream_sec: int = 180,
@@ -234,6 +263,7 @@ def extract_shots_from_stream_url(
     min_shot_frames = max(1, int(round(min_shot_sec * sample_fps)))
     prev_hist: Optional[np.ndarray] = None
     prev_gray: Optional[np.ndarray] = None
+    luma_by_idx: Dict[int, float] = {}
 
     for idx, jpg_bytes in enumerate(jpeg_list):
         arr = np.frombuffer(jpg_bytes, dtype=np.uint8)
@@ -244,12 +274,18 @@ def extract_shots_from_stream_url(
             decoded_meta_h, decoded_meta_w = frame.shape[:2]
         curr_hist = _compute_hsv_hist(frame)
         curr_gray = cv2.cvtColor(cv2.resize(frame, (160, 90)), cv2.COLOR_BGR2GRAY)
+        luma_by_idx[idx] = float(np.mean(curr_gray))
         if prev_hist is not None and prev_gray is not None:
             corr = float(cv2.compareHist(prev_hist, curr_hist, cv2.HISTCMP_CORREL))
             mad = float(np.mean(cv2.absdiff(prev_gray, curr_gray)))
-            # 抗摇拍误切：必须色彩直方图相关性真实发生突变，避免手持摇拍同一场景被误切为 1 秒碎镜头
-            is_cut = (corr < hist_corr_threshold and mad > mad_threshold * 0.78) or (
-                corr < 0.35 and mad > mad_threshold * 0.5
+            struct_corr = _compute_struct_corr(prev_gray, curr_gray)
+            # 平衡抗摇拍误切与景别突变真硬切：
+            # 1) 色调与像素双突变（跨场景硬切）
+            # 2) 同色调下空间结构剧烈失配 + 像素差明显（如近景灌木直接硬切全景湖面）
+            is_cut = (
+                (corr < hist_corr_threshold and mad > mad_threshold * 0.78)
+                or (corr < 0.35 and mad > mad_threshold * 0.5)
+                or (struct_corr < 0.22 and mad > mad_threshold * 0.68)
             )
             if is_cut and (idx - cut_indices[-1]) >= min_shot_frames:
                 cut_indices.append(idx)
@@ -276,7 +312,14 @@ def extract_shots_from_stream_url(
 
         frame_records: List[Dict[str, Any]] = []
         used_pos = set()
-        for label, f_pos in _sample_points_for_shot(sf, ef, total_sampled, dur, sample_fps=sample_fps):
+        # 若某镜首帧为黑屏渐入（平均亮度 < 18），且镜内后续有有效亮帧，自动跳过黑帧避免污染首帧参考图
+        eff_sf = sf
+        if eff_sf < ef - 1 and luma_by_idx.get(eff_sf, 255.0) < 18.0:
+            for probe in range(eff_sf + 1, min(ef, eff_sf + 3)):
+                if luma_by_idx.get(probe, 0.0) >= 22.0:
+                    eff_sf = probe
+                    break
+        for label, f_pos in _sample_points_for_shot(eff_sf, ef, total_sampled, dur, sample_fps=sample_fps):
             if f_pos in used_pos or f_pos >= total_sampled:
                 continue
             used_pos.add(f_pos)
@@ -303,7 +346,7 @@ def extract_shots_from_stream_url(
             }
         )
 
-    aspect_ratio = "9:16" if decoded_meta_h > decoded_meta_w else ("16:9" if decoded_meta_w > decoded_meta_h else "1:1")
+    aspect_ratio = _detect_standard_aspect_ratio(decoded_meta_w, decoded_meta_h)
     return {
         "ok": True,
         "mode": "ffmpeg_stream_direct",

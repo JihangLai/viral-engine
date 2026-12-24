@@ -6,6 +6,11 @@ from .gemini_image import (
     GeminiImageGenerator,
     compose_t2i_prompt,
 )
+from .gemini_video import (
+    GeminiVideoError,
+    GeminiVideoGenerator,
+    compose_i2v_prompt,
+)
 from .muse_relay import (
     MuseRelayClient,
     MuseRelayError,
@@ -25,6 +30,9 @@ __all__ = [
     "GeminiImageError",
     "GeminiImageGenerator",
     "compose_t2i_prompt",
+    "GeminiVideoError",
+    "GeminiVideoGenerator",
+    "compose_i2v_prompt",
     "MuseRelayClient",
     "MuseRelayError",
     "build_relay_prompt",

@@ -82,14 +82,18 @@ def compose_t2i_prompt(
 
     anchors = (global_anchors or "").strip()
     if anchors:
-        # 仅保留关键锚点描述，避免冗余标题稀释主体权重
-        compact_lines = [
-            line.strip()
-            for line in anchors.splitlines()
-            if line.strip() and not line.strip().startswith("##")
-        ]
+        # 过滤非视觉元信息行（如总时长/镜头数）并剥离 Markdown 装饰符号，避免稀释图像主体权重
+        compact_lines: List[str] = []
+        for raw_line in anchors.splitlines():
+            s = raw_line.strip()
+            if not s or s.startswith("##") or "视频基础信息" in s:
+                continue
+            cleaned = re.sub(r"^[-\*\s]+", "", s)
+            cleaned = cleaned.replace("**", "").replace("`", "").strip()
+            if cleaned:
+                compact_lines.append(cleaned)
         if compact_lines:
-            parts.append("Global visual consistency reference:\n" + "\n".join(compact_lines[:6]))
+            parts.append("Visual consistency anchors:\n" + "\n".join(compact_lines[:4]))
     if (extra_note or "").strip():
         parts.append("Additional art direction:\n" + extra_note.strip())
     return "\n\n".join(parts)
