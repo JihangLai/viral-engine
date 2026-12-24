@@ -72,8 +72,13 @@ MUSE_RELAY_WORKSPACE_ROOT = _env("MUSE_RELAY_WORKSPACE_ROOT")
 MUSE_RELAY_SOURCE = _env("MUSE_RELAY_SOURCE", "pane") or "pane"
 MUSE_RELAY_ANSWER_LANGUAGE = _env("MUSE_RELAY_ANSWER_LANGUAGE", "zh") or "zh"
 
-# ==================== Gemini API 提示词生图配置（全部由 .env 提供，禁止硬编码模型与密钥） ====================
+# ==================== Gemini API 提示词生图与多模态视频生成配置（全部由 .env 提供，禁止硬编码模型与密钥） ====================
 GEMINI_API_KEY = _env("GEMINI_API_KEY") or _env("GOOGLE_API_KEY")
 GEMINI_IMAGE_MODEL = _env("GEMINI_IMAGE_MODEL")
 GEMINI_IMAGE_ASPECT_RATIO = _env("GEMINI_IMAGE_ASPECT_RATIO", "9:16") or "9:16"
 GEMINI_IMAGE_SIZE = _env("GEMINI_IMAGE_SIZE", "1K") or "1K"
+
+GEMINI_VIDEO_MODEL = _env("GEMINI_VIDEO_MODEL")
+GEMINI_VIDEO_RESOLUTION = (_env("GEMINI_VIDEO_RESOLUTION", "360p") or "360p").lower()
+GEMINI_VIDEO_DURATION = _env("GEMINI_VIDEO_DURATION", "5") or "5"
+VIDEO_CHANNEL_DEFAULT = (_env("VIDEO_CHANNEL_DEFAULT", "api") or "api").lower()
