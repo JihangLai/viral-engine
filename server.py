@@ -114,15 +114,17 @@ def _sanitize_film_slug(raw: str, fallback: str = "film", max_len: int = 16) -> 
     return cleaned[:max_len] if cleaned else fallback
 
 
-def _build_report_index_by_aweme() -> Dict[str, str]:
-    """扫描历史拆解报告目录，建立 aweme_id -> 最新报告文件名 索引（便于列表标记「已拆解」并秒开复用）。"""
-    index: Dict[str, str] = {}
+def _build_report_index_by_aweme() -> Dict[str, Dict[str, Any]]:
+    """扫描历史拆解报告目录，建立 aweme_id -> 最新报告文件名与真实抽帧时长索引。"""
+    index: Dict[str, Dict[str, Any]] = {}
     for f in sorted(REPORTS_DIR.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True):
         try:
             data = json.loads(f.read_text(encoding="utf-8"))
             aweme_id = str((data.get("video") or {}).get("aweme_id") or "").strip()
             if aweme_id and aweme_id not in index:
-                index[aweme_id] = f.name
+                sp_dur = ((data.get("shots_preview") or {}).get("video") or {}).get("duration_sec") or 0
+                dur_ms = int(round(float(sp_dur) * 1000)) if float(sp_dur or 0) > 0 else 0
+                index[aweme_id] = {"file_name": f.name, "duration_ms": dur_ms}
         except Exception:
             continue
     return index
@@ -341,9 +343,6 @@ class CrawlerStartRequest(BaseModel):
 
 class AnalyzeRequest(BaseModel):
     mode: str = Field(default="api", description="api | muse")
-    api_key: str = ""
-    base_url: str = ""
-    model: str = ""
     temperature: float = 0.7
     max_iterations: int = 16
     video_item: Optional[Dict[str, Any]] = None
@@ -377,8 +376,6 @@ class GeminiImageGenerateRequest(BaseModel):
     shot_index: int = 1
     aspect_ratio: str = ""
     image_size: str = ""
-    api_key: str = ""
-    model: str = ""
 
 
 class GeminiVideoGenerateRequest(BaseModel):
@@ -391,8 +388,6 @@ class GeminiVideoGenerateRequest(BaseModel):
     aspect_ratio: str = ""
     resolution: str = ""
     duration_sec: int = 5
-    api_key: str = ""
-    model: str = ""
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -423,18 +418,14 @@ def get_config():
             "model": secrets.LLM_MODEL,
             "temperature": secrets.LLM_TEMPERATURE,
         },
-        "muse": {
-            "configured": bool(secrets.MUSE_API_KEY and secrets.MUSE_BASE_URL and secrets.MUSE_MODEL),
-            "base_url_configured": bool(secrets.MUSE_BASE_URL),
-            "model": secrets.MUSE_MODEL,
-        },
         "muse_relay": {
             "configured": relay.configured,
             "paused": relay.is_paused(),
         },
         "gemini_image": {
             "configured": gem.configured,
-            "model": secrets.GEMINI_IMAGE_MODEL,
+            "provider": gem.active_provider,
+            "model": gem.active_model,
             "aspect_ratio": secrets.GEMINI_IMAGE_ASPECT_RATIO,
             "image_size": secrets.GEMINI_IMAGE_SIZE,
         },
@@ -482,11 +473,12 @@ def start_crawler(req: CrawlerStartRequest):
     if req.mode == "detail" and not video_id:
         raise HTTPException(status_code=400, detail="请输入抖音作品 ID 或分享链接。")
 
+    safe_max_count = max(1, min(100, int(req.max_count or 10)))
     proc = DouyinCrawlerSource.start_crawler_process(
         keyword=keyword,
         video_id=video_id,
         is_manual=is_manual,
-        max_count=req.max_count,
+        max_count=safe_max_count,
         sort=req.sort,
         with_comments=False,
     )
@@ -497,13 +489,14 @@ def start_crawler(req: CrawlerStartRequest):
         _crawler_state["mode"] = req.mode
         _crawler_state["started_at"] = now_iso()
         _crawler_state["returncode"] = None
+        count_hint = f"，目标有效视频 {safe_max_count} 条" if req.mode == "search" else ""
         _crawler_state["logs"] = deque(
-            [f"[{now_iso()}] 已启动扫码爬虫（PID={proc.pid}），首次使用请扫描下方二维码登录抖音..."],
+            [f"[{now_iso()}] 已启动扫码爬虫（PID={proc.pid}{count_hint}），首次使用请扫描下方二维码登录抖音..."],
             maxlen=200,
         )
 
     threading.Thread(target=_drain_crawler_logs, args=(proc,), daemon=True).start()
-    return {"ok": True, "pid": proc.pid}
+    return {"ok": True, "pid": proc.pid, "max_count": safe_max_count}
 
 
 @app.post("/api/crawler/stop")
@@ -551,7 +544,7 @@ def list_csvs():
 
 
 @app.get("/api/csvs/videos")
-def get_csv_videos(csv_path: str = Query(default=""), keyword: str = Query(default=""), limit: int = Query(default=50)):
+def get_csv_videos(csv_path: str = Query(default=""), keyword: str = Query(default=""), limit: int = Query(default=100)):
     src = DouyinCrawlerSource()
     target = csv_path.strip() or src.get_latest_csv()
     if not target or not os.path.isfile(target):
@@ -562,10 +555,12 @@ def get_csv_videos(csv_path: str = Query(default=""), keyword: str = Query(defau
         videos = [v for v in videos if kw in v.title.lower() or kw in v.tags.lower() or kw in v.aweme_id.lower()]
     videos.sort(key=lambda item: item.heat, reverse=True)
     report_index = _build_report_index_by_aweme()
-    return {
-        "ok": True,
-        "csv_file": target,
-        "videos": [
+    out_videos = []
+    for v in videos[: max(1, min(200, limit))]:
+        rep_meta = report_index.get(v.aweme_id) or {}
+        if v.duration_ms <= 0 and rep_meta.get("duration_ms"):
+            v.duration_ms = int(rep_meta["duration_ms"])
+        out_videos.append(
             {
                 "aweme_id": v.aweme_id,
                 "title": v.title,
@@ -576,30 +571,21 @@ def get_csv_videos(csv_path: str = Query(default=""), keyword: str = Query(defau
                 "video_url": v.video_url,
                 "play_url": v.play_url,
                 "source": v.source,
-                "has_report": bool(v.aweme_id and v.aweme_id in report_index),
-                "report_file": report_index.get(v.aweme_id, ""),
+                "is_image_note": bool((v.extra or {}).get("is_image_note")),
+                "has_report": bool(rep_meta.get("file_name")),
+                "report_file": str(rep_meta.get("file_name") or ""),
             }
-            for v in videos[: max(1, min(100, limit))]
-        ],
+        )
+    return {
+        "ok": True,
+        "csv_file": target,
+        "videos": out_videos,
     }
 
 
 def _build_model_cfg(req: AnalyzeRequest) -> AgentModelConfig:
-    mode = (req.mode or "api").strip().lower()
-    if mode == "muse":
-        return AgentModelConfig.for_muse(
-            api_key=req.api_key,
-            base_url=req.base_url,
-            model=req.model,
-            temperature=req.temperature,
-        )
-    env_api = AgentModelConfig.from_env(mode="api", temperature=req.temperature)
-    return AgentModelConfig.for_api(
-        api_key=req.api_key.strip() or env_api.api_key,
-        base_url=req.base_url.strip() or env_api.base_url,
-        model=req.model.strip() or env_api.model,
-        temperature=req.temperature,
-    )
+    """所有模型与密钥统一仅从服务端本地 .env 读取，绝不接受前端请求体明文密钥透传。"""
+    return AgentModelConfig.from_env(temperature=req.temperature)
 
 
 def _run_analyze_task(task_id: str, req: AnalyzeRequest, cancel_event: threading.Event):
@@ -899,10 +885,8 @@ def _run_gemini_image_task(task_id: str, req: GeminiImageGenerateRequest):
             _image_tasks[task_id]["updated_at"] = now_iso()
 
     try:
-        _update(status="running", message="正在调用 Gemini API 生成首帧参考图...")
+        _update(status="running", message="正在调用生图模型生成首帧参考图...")
         gen = GeminiImageGenerator(
-            api_key=req.api_key.strip() or None,
-            model=req.model.strip() or None,
             aspect_ratio=req.aspect_ratio.strip() or None,
             image_size=req.image_size.strip() or None,
             output_dir=str(GENERATED_IMAGES_DIR),
@@ -918,7 +902,7 @@ def _run_gemini_image_task(task_id: str, req: GeminiImageGenerateRequest):
         res["image_url"] = f"/generated-images/{res['file_name']}"
         _update(
             status="completed",
-            message="Gemini 参考图生成完成",
+            message="首帧参考图生成完成",
             result=res,
         )
     except Exception as exc:  # noqa: BLE001
@@ -927,12 +911,10 @@ def _run_gemini_image_task(task_id: str, req: GeminiImageGenerateRequest):
 
 @app.post("/api/media/generate-image")
 def start_gemini_image_task(req: GeminiImageGenerateRequest):
-    """优先以「逐秒拆解时间轴」作为最终提示词异步调用 Gemini API 生成首帧参考图（缺省时兼容回退 prompt）。"""
+    """按单镜 T2I 首帧提示词异步生成首帧参考图（统一由本地 .env 配置驱动，支持 Gemini 与 OpenAI 兼容协议）。"""
     if not (req.per_second or "").strip() and not (req.prompt or "").strip():
-        raise HTTPException(status_code=400, detail="缺少用于生成的逐秒拆解时间轴或提示词内容。")
+        raise HTTPException(status_code=400, detail="缺少用于生成的首帧提示词或时间轴内容。")
     gen = GeminiImageGenerator(
-        api_key=req.api_key.strip() or None,
-        model=req.model.strip() or None,
         aspect_ratio=req.aspect_ratio.strip() or None,
         image_size=req.image_size.strip() or None,
         output_dir=str(GENERATED_IMAGES_DIR),
@@ -948,7 +930,8 @@ def start_gemini_image_task(req: GeminiImageGenerateRequest):
             "task_id": task_id,
             "status": "pending",
             "message": "已提交生图任务...",
-            "model": gen.model,
+            "provider": gen.active_provider,
+            "model": gen.active_model,
             "aspect_ratio": gen.aspect_ratio,
             "image_size": gen.image_size,
             "created_at": now_iso(),
@@ -957,7 +940,7 @@ def start_gemini_image_task(req: GeminiImageGenerateRequest):
             "error": "",
         }
     threading.Thread(target=_run_gemini_image_task, args=(task_id, req), daemon=True).start()
-    return {"ok": True, "task_id": task_id, "model": gen.model}
+    return {"ok": True, "task_id": task_id, "provider": gen.active_provider, "model": gen.active_model}
 
 
 @app.get("/api/media/image-tasks/{task_id}")
@@ -997,8 +980,6 @@ def _run_gemini_video_task(task_id: str, req: GeminiVideoGenerateRequest, first_
         mode_label = "首帧图生视频（I2V）" if first_frame_path else "导演脚本文生视频（T2V）"
         _update(status="running", message=f"正在调用多模态视频 API 执行{mode_label}（约 1~3 分钟）...")
         gen = GeminiVideoGenerator(
-            api_key=req.api_key.strip() or None,
-            model=req.model.strip() or None,
             aspect_ratio=req.aspect_ratio.strip() or None,
             resolution=req.resolution.strip() or None,
             duration_sec=req.duration_sec,
@@ -1030,8 +1011,6 @@ def start_gemini_video_task(req: GeminiVideoGenerateRequest):
 
     ff_path_obj = _resolve_generated_image_file(req.first_frame_file) if req.first_frame_file.strip() else None
     gen = GeminiVideoGenerator(
-        api_key=req.api_key.strip() or None,
-        model=req.model.strip() or None,
         aspect_ratio=req.aspect_ratio.strip() or None,
         resolution=req.resolution.strip() or None,
         duration_sec=req.duration_sec,
