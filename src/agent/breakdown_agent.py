@@ -151,32 +151,6 @@ class DouyinBreakdownAgent:
         return cls(config=cfg, **kwargs)
 
     @classmethod
-    def from_muse(
-        cls,
-        api_key: str = "",
-        base_url: str = "",
-        model: str = "",
-        temperature: float = 0.2,
-        max_tokens: int = 4096,
-        timeout: float = 120.0,
-        extra_headers: Optional[Dict[str, str]] = None,
-        extra_body: Optional[Dict[str, Any]] = None,
-        **kwargs,
-    ) -> "DouyinBreakdownAgent":
-        """方式二：通过 Muse OpenAI 兼容接口创建智能体。"""
-        cfg = AgentModelConfig.for_muse(
-            api_key=api_key,
-            base_url=base_url,
-            model=model,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            timeout=timeout,
-            extra_headers=extra_headers,
-            extra_body=extra_body,
-        )
-        return cls(config=cfg, **kwargs)
-
-    @classmethod
     def from_env(
         cls,
         mode: Optional[str] = None,
@@ -185,7 +159,7 @@ class DouyinBreakdownAgent:
         timeout: float = 120.0,
         **kwargs,
     ) -> "DouyinBreakdownAgent":
-        """从 .env / 环境变量加载配置并创建智能体（mode 支持 'api' 或 'muse'）。"""
+        """从本地 .env / 环境变量加载 OpenAI 兼容多模态配置并创建智能体。"""
         cfg = AgentModelConfig.from_env(
             mode=mode,
             temperature=temperature,

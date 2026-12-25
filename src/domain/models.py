@@ -38,6 +38,9 @@ class VideoItem(BaseModel):
     @property
     def duration_sec(self) -> int:
         if self.duration_ms and self.duration_ms > 0:
+            # 兼容少数数据源直接存秒级数值（< 600）与标准毫秒值（>= 600）
+            if self.duration_ms < 600:
+                return int(self.duration_ms)
             return max(1, int(round(self.duration_ms / 1000)))
         return 0
 

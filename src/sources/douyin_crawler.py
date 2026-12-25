@@ -52,7 +52,8 @@ class DouyinCrawlerSource(VideoSource):
         for row in df.to_dict("records"):
             dur_val = row.get("duration", 0)
             try:
-                dur_ms = int(float(dur_val)) if pd.notnull(dur_val) else 0
+                dur_num = float(dur_val) if pd.notnull(dur_val) else 0.0
+                dur_ms = int(round(dur_num * 1000)) if (0 < dur_num < 600) else max(0, int(round(dur_num)))
             except (ValueError, TypeError):
                 dur_ms = 0
             heat_val = row.get("heat", 0)
@@ -60,20 +61,40 @@ class DouyinCrawlerSource(VideoSource):
                 heat = int(float(heat_val)) if pd.notnull(heat_val) else 0
             except (ValueError, TypeError):
                 heat = 0
-            aweme_id = str(row.get("aweme_id", "") or "").replace(".0", "")
+            aweme_id = str(row.get("aweme_id", "") or "").replace(".0", "").strip()
+            raw_video_url = "" if pd.isna(row.get("video_url")) else str(row.get("video_url", "") or "").strip()
+            video_url = raw_video_url or (f"https://www.douyin.com/video/{aweme_id}" if aweme_id else "")
+            play_url = "" if pd.isna(row.get("play_url")) else str(row.get("play_url", ""))
+            low_play = play_url.lower()
+            is_image_note = bool(
+                dur_ms <= 0
+                and any(
+                    tok in low_play
+                    for tok in (
+                        ".mp3",
+                        ".m4a",
+                        "/ies-music",
+                        "music-east",
+                        "douyinstatic.com/obj/tos-cn-ve-",
+                        "douyinstatic.com/tos-cn-v-",
+                        "douyinstatic.com/tos-cn-ve-",
+                    )
+                )
+            )
             items.append(
                 VideoItem(
                     aweme_id=aweme_id,
                     title=str(row.get("title", "无标题") or "无标题"),
-                    video_url=str(row.get("video_url", "") or ""),
+                    video_url=video_url,
                     tags="" if pd.isna(row.get("tags")) else str(row.get("tags", "")),
                     heat=heat,
                     duration_ms=dur_ms,
                     high_quality_text=""
                     if pd.isna(row.get("high_quality_text"))
                     else str(row.get("high_quality_text", "")),
-                    play_url="" if pd.isna(row.get("play_url")) else str(row.get("play_url", "")),
+                    play_url=play_url,
                     source="douyin_crawler",
+                    extra={"is_image_note": is_image_note},
                 )
             )
         return items
@@ -100,7 +121,7 @@ class DouyinCrawlerSource(VideoSource):
         elif is_manual:
             cmd.append("--manual")
         elif keyword.strip():
-            cmd.extend([keyword.strip(), "--sort", sort, "--max-count", str(max(10, int(max_count)))])
+            cmd.extend([keyword.strip(), "--sort", sort, "--max-count", str(max(1, min(100, int(max_count))))])
         if with_comments:
             cmd.append("--with-comments")
         return cmd
