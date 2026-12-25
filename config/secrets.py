@@ -58,11 +58,6 @@ except ValueError:
     LLM_TEMPERATURE = 0.7
 LLM_BYPASS_PROXY = _env("LLM_BYPASS_PROXY", "false").lower() in ("1", "true", "yes", "on")
 
-# ==================== 方式二：Muse OpenAI 兼容接口配置 ====================
-MUSE_API_KEY = _env("MUSE_API_KEY")
-MUSE_BASE_URL = _env("MUSE_BASE_URL")
-MUSE_MODEL = _env("MUSE_MODEL") or _env("MUSE_LLM_MODEL")
-
 # ==================== 抖音爬虫 Cookies（可选备用） ====================
 DY_COOKIES = _env("DY_COOKIES")
 
@@ -72,7 +67,12 @@ MUSE_RELAY_WORKSPACE_ROOT = _env("MUSE_RELAY_WORKSPACE_ROOT")
 MUSE_RELAY_SOURCE = _env("MUSE_RELAY_SOURCE", "pane") or "pane"
 MUSE_RELAY_ANSWER_LANGUAGE = _env("MUSE_RELAY_ANSWER_LANGUAGE", "zh") or "zh"
 
-# ==================== Gemini API 提示词生图与多模态视频生成配置（全部由 .env 提供，禁止硬编码模型与密钥） ====================
+# ==================== 首帧参考图生图与多模态视频生成配置（全部由 .env 提供，禁止硬编码模型与密钥） ====================
+IMAGE_PROVIDER = (_env("IMAGE_PROVIDER", "auto") or "auto").lower()
+IMAGE_API_KEY = _env("IMAGE_API_KEY") or LLM_API_KEY
+IMAGE_BASE_URL = _env("IMAGE_BASE_URL")
+IMAGE_MODEL = _env("IMAGE_MODEL")
+
 GEMINI_API_KEY = _env("GEMINI_API_KEY") or _env("GOOGLE_API_KEY")
 GEMINI_IMAGE_MODEL = _env("GEMINI_IMAGE_MODEL")
 GEMINI_IMAGE_ASPECT_RATIO = _env("GEMINI_IMAGE_ASPECT_RATIO", "9:16") or "9:16"

@@ -27,9 +27,6 @@ class Settings:
     COOKIES = DY_COOKIES
 
     # ==================== 爬虫控制 ====================
-    ENABLE_IP_PROXY = os.getenv("ENABLE_IP_PROXY", "false").lower() == "true"
-    IP_PROXY_POOL_COUNT = int(os.getenv("IP_PROXY_POOL_COUNT", "2"))
-    IP_PROXY_PROVIDER_NAME = os.getenv("IP_PROXY_PROVIDER_NAME", "kuaidaili")
     HEADLESS = os.getenv("HEADLESS", "false").lower() == "true"
     SAVE_LOGIN_STATE = os.getenv("SAVE_LOGIN_STATE", "true").lower() == "true"
     SAVE_DATA_OPTION = os.getenv("SAVE_DATA_OPTION", "csv")
