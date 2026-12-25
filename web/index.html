@@ -152,25 +152,17 @@
       gap: 12px;
     }
 
-    .drawer-adv {
+    .drawer-env-note {
       margin-top: 12px;
       padding-top: 10px;
       border-top: 1px dashed var(--border);
-    }
-
-    .drawer-adv summary {
       font-size: 12px;
-      color: var(--ink-soft);
-      cursor: pointer;
-      user-select: none;
-      font-weight: 600;
-    }
-
-    .drawer-adv-grid {
-      margin-top: 10px;
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-      gap: 12px;
+      color: var(--ink-faint);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
     }
 
     /* 主容器：左右非对称工作台 */
@@ -815,6 +807,87 @@
       align-items: center;
     }
 
+    .crawl-opts-row {
+      margin-top: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--ink-soft);
+    }
+
+    .crawl-count-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .crawl-count-group input {
+      width: 68px;
+      padding: 4px 8px;
+      font-size: 12.5px;
+      text-align: center;
+    }
+
+    .note-tag {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      color: var(--ink-faint);
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+    }
+
+    .video-link-row {
+      margin-top: 5px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      min-width: 0;
+    }
+
+    .video-link-url {
+      color: var(--terracotta);
+      text-decoration: none;
+      font-family: var(--mono);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 100%;
+    }
+
+    .video-link-url:hover {
+      text-decoration: underline;
+    }
+
+    .result-head-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex-wrap: wrap;
+    }
+
+    .origin-link-pill {
+      display: none;
+      font-size: 11.5px;
+      color: var(--terracotta);
+      background: var(--amber-soft);
+      border: 1px solid #f0d5b5;
+      padding: 2px 9px;
+      border-radius: 999px;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+
+    .origin-link-pill:hover {
+      background: #fde8cf;
+      border-color: var(--terracotta);
+    }
+
     .gemini-preview {
       margin-top: 10px;
       display: flex;
@@ -941,13 +1014,13 @@
         <span>扫码采集 · 流式抽帧 · 逐帧拆解与提示词逆推</span>
       </div>
     </div>
-    <div class="model-chip" id="modelChip" onclick="toggleModelDrawer()" title="点击调整生图画幅/分辨率或高级模型参数">
+    <div class="model-chip" id="modelChip" onclick="toggleModelDrawer()" title="点击调整视频通道、画质、时长与画幅比例">
       <span class="dot" id="modelDot"></span>
       <span id="modelLabel">加载模型配置...</span>
     </div>
   </header>
 
-  <!-- 折叠模型配置抽屉（明面仅留高频生图参数，高级覆写默认折叠） -->
+  <!-- 折叠创作参数抽屉（所有密钥与模型由服务端本地 .env 统一安全隔离管理） -->
   <div id="modelDrawer" class="drawer">
     <div class="drawer-inner">
       <div class="drawer-primary-grid">
@@ -986,7 +1059,7 @@
           </select>
         </div>
         <div>
-          <label>Gemini 首帧图分辨率</label>
+          <label>首帧图分辨率</label>
           <select id="geminiImageSize">
             <option value="1K">1K（默认/省费用）</option>
             <option value="2K">2K 高清</option>
@@ -995,35 +1068,10 @@
         </div>
       </div>
 
-      <details class="drawer-adv">
-        <summary>高级参数覆写（默认读取本地 .env，一般无需修改）</summary>
-        <div class="drawer-adv-grid">
-          <div>
-            <label>拆解 API Key（留空读 .env）</label>
-            <input id="overrideKey" type="password" placeholder="默认读取本地 .env" oninput="refreshModelChip()" />
-          </div>
-          <div>
-            <label>拆解 Base URL（可选覆盖）</label>
-            <input id="overrideBaseUrl" type="text" placeholder="默认读取本地 .env" />
-          </div>
-          <div>
-            <label>拆解模型名称（可选覆盖）</label>
-            <input id="overrideModel" type="text" placeholder="默认读取本地 .env" oninput="refreshModelChip()" />
-          </div>
-          <div>
-            <label>Gemini API Key（生图/视频共用）</label>
-            <input id="overrideGeminiKey" type="password" placeholder="Google AI Studio API Key" />
-          </div>
-          <div>
-            <label>Gemini 生图模型（可选覆盖）</label>
-            <input id="overrideGeminiModel" type="text" placeholder="默认读取本地 .env" />
-          </div>
-          <div>
-            <label>Gemini 视频模型（可选覆盖）</label>
-            <input id="overrideGeminiVideoModel" type="text" placeholder="默认读取本地 .env" />
-          </div>
-        </div>
-      </details>
+      <div class="drawer-env-note">
+        <span>模型与 API 密钥均由服务端本地 <code>.env</code> 统一隔离管理，绝不经过前端暴露；拆解与生图支持任意 OpenAI 兼容协议无缝切换。</span>
+        <span id="drawerModelStatus" style="font-family:var(--mono);"></span>
+      </div>
     </div>
   </div>
 
@@ -1039,6 +1087,15 @@
         <div class="inline-row">
           <input id="crawlInput" type="text" placeholder="输入关键词（如：爱乐之城）或粘贴抖音链接" onkeydown="if(event.key==='Enter') handleCrawlAction()" />
           <button id="crawlActionBtn" class="btn-primary" onclick="handleCrawlAction()">扫码爬取</button>
+        </div>
+
+        <div class="crawl-opts-row">
+          <div class="crawl-count-group">
+            <span>爬取数量</span>
+            <input id="crawlCount" type="number" min="1" max="100" step="1" value="10" title="设置本次搜索采集的有效视频条数（1~100）" />
+            <span>条</span>
+          </div>
+          <span style="font-size:11.5px;color:var(--ink-faint);">自动跳过图文，仅采带时长视频</span>
         </div>
 
         <div id="qrPanel" class="qr-panel">
@@ -1077,7 +1134,10 @@
     <!-- 右栏：逐帧抽帧预览 + 拉片结果 -->
     <section class="card" style="min-height: 640px;">
       <div class="section-head">
-        <h2 class="section-title" id="resultHeading">逐帧拉片拆解台</h2>
+        <div class="result-head-left">
+          <h2 class="section-title" id="resultHeading">逐帧拉片拆解台</h2>
+          <a id="resultVideoLink" class="origin-link-pill" href="#" target="_blank" rel="noopener noreferrer">原视频 ↗</a>
+        </div>
         <div class="view-switch">
           <button class="active" data-view="current" onclick="switchView('current', this)">当前拆解</button>
           <button data-view="history" onclick="switchView('history', this)">历史记录</button>
@@ -1203,15 +1263,20 @@
     }
 
     function refreshModelChip() {
-      const customModel = document.getElementById("overrideModel").value.trim();
       const dot = document.getElementById("modelDot");
       const label = document.getElementById("modelLabel");
       if (!defaultCfg) return;
-      const m = customModel || (defaultCfg.api && defaultCfg.api.model) || "未配置模型";
-      const ok = Boolean((defaultCfg.api && defaultCfg.api.configured) || document.getElementById("overrideKey").value.trim());
+      const m = (defaultCfg.api && defaultCfg.api.model) || "未配置模型";
+      const ok = Boolean(defaultCfg.api && defaultCfg.api.configured);
       const ch = getVideoChannel() === "muse" ? "Muse接力" : "视频API";
       dot.className = "dot" + (ok ? "" : " warn");
       label.textContent = `${m} · ${ch}`;
+      const statusEl = document.getElementById("drawerModelStatus");
+      if (statusEl) {
+        const imgOk = defaultCfg.gemini_image && defaultCfg.gemini_image.configured;
+        const vidOk = defaultCfg.gemini_video && defaultCfg.gemini_video.configured;
+        statusEl.textContent = `生图:${imgOk ? "就绪" : "未配"} · 视频API:${vidOk ? "就绪" : "未配"}`;
+      }
     }
 
     async function loadConfig() {
@@ -1325,10 +1390,16 @@
         toast("请先输入搜索关键词或抖音视频链接");
         return;
       }
+      const countEl = document.getElementById("crawlCount");
+      let desiredCount = parseInt((countEl && countEl.value) || "10", 10);
+      if (!Number.isFinite(desiredCount) || desiredCount < 1) desiredCount = 1;
+      if (desiredCount > 100) desiredCount = 100;
+      if (countEl) countEl.value = String(desiredCount);
+
       const isLinkOrId = /douyin\.com\/(video|note)\/\d+|^\d{15,22}$/.test(raw);
       const body = isLinkOrId
         ? { mode: "detail", video_id: raw }
-        : { mode: "search", keyword: raw, sort: "most_like", max_count: 10 };
+        : { mode: "search", keyword: raw, sort: "most_like", max_count: desiredCount };
 
       const res = await fetch("/api/crawler/start", {
         method: "POST",
@@ -1341,7 +1412,7 @@
         return;
       }
       updateCrawlButton(true);
-      toast("已启动扫码爬取，首次请扫码登录");
+      toast(isLinkOrId ? "已启动单视频详情采集" : `已启动扫码爬取（目标 ${desiredCount} 条有效视频）`);
       if (crawlerTimer) clearInterval(crawlerTimer);
       await pollCrawler();
       crawlerTimer = setInterval(pollCrawler, 2000);
@@ -1417,6 +1488,7 @@
       }
       feed.innerHTML = "";
       data.videos.forEach(v => {
+        const videoUrl = (v.video_url || (v.aweme_id ? `https://www.douyin.com/video/${v.aweme_id}` : "")).trim();
         const row = document.createElement("div");
         row.className = "video-row" + (selectedAwemeId === v.aweme_id ? " active" : "");
         row.innerHTML = `
@@ -1424,10 +1496,16 @@
             <div class="video-title">${esc(v.title)}</div>
             <div class="video-meta">
               ${v.has_report ? `<span class="done-badge">已拆解</span>` : ""}
+              ${v.is_image_note ? `<span class="note-tag">图文(非视频)</span>` : `<span>时长 ${esc(v.duration_str)}</span>`}
               <span>赞 ${Number(v.heat || 0).toLocaleString()}</span>
-              <span>时长 ${esc(v.duration_str)}</span>
               ${v.tags ? `<span>#${esc(v.tags.split(",")[0])}</span>` : ""}
             </div>
+            ${videoUrl ? `
+              <div class="video-link-row">
+                <a class="video-link-url" href="${esc(videoUrl)}" target="_blank" rel="noopener noreferrer" title="${esc(videoUrl)}">${esc(videoUrl)}</a>
+                <button class="btn-ghost-xs" style="padding:1px 6px;font-size:10.5px;" onclick='copyText(${JSON.stringify(videoUrl)}, "已复制视频链接")'>复制</button>
+              </div>
+            ` : ""}
           </div>
         `;
         const actions = document.createElement("div");
@@ -1738,7 +1816,7 @@
           <div class="prompt-card-head">
             <div class="prompt-card-title">${esc(c.title)}</div>
             <div class="card-actions">
-              <button id="btn-gemini-${idx}" class="btn-warm" onclick="generateGeminiImageForShot(${idx})">Gemini 生图</button>
+              <button id="btn-gemini-${idx}" class="btn-warm" onclick="generateGeminiImageForShot(${idx})">生成首帧图</button>
               <button id="btn-video-${idx}" class="btn-primary" style="padding:5px 12px;font-size:12px;" onclick="triggerVideoActionForShot(${idx})">${esc(videoBtnText)}</button>
             </div>
           </div>
@@ -1831,8 +1909,6 @@
             aspect_ratio: arVal,
             resolution: resVal,
             duration_sec: durVal,
-            api_key: document.getElementById("overrideGeminiKey").value.trim(),
-            model: document.getElementById("overrideGeminiVideoModel").value.trim(),
           }),
         });
         const data = await res.json();
@@ -1900,7 +1976,7 @@
       const restoreBtn = () => {
         if (btn) {
           btn.disabled = false;
-          btn.textContent = "Gemini 生图";
+          btn.textContent = "生成首帧图";
         }
       };
       if (btn) {
@@ -1931,8 +2007,6 @@
             shot_index: shotIdx + 1,
             aspect_ratio: document.getElementById("geminiAspectRatio").value,
             image_size: document.getElementById("geminiImageSize").value,
-            api_key: document.getElementById("overrideGeminiKey").value.trim(),
-            model: document.getElementById("overrideGeminiModel").value.trim(),
           }),
         });
         const data = await res.json();
@@ -2267,7 +2341,8 @@
         currentAnalyzeTaskId = "";
       }
       selectedAwemeId = videoItem.aweme_id;
-      currentVideoMeta = { film_id: videoItem.aweme_id || "", title: videoItem.title || "" };
+      const originUrl = (videoItem.video_url || (videoItem.aweme_id ? `https://www.douyin.com/video/${videoItem.aweme_id}` : "")).trim();
+      currentVideoMeta = { film_id: videoItem.aweme_id || "", title: videoItem.title || "", video_url: originUrl };
       currentShotCards = [];
       currentGlobalAnchors = "";
       currentGeneratedImagesByShot = {};
@@ -2275,6 +2350,12 @@
       document.getElementById("fullRelayBox").style.display = "none";
       loadCsvVideos();
       document.getElementById("resultHeading").textContent = videoItem.title.slice(0, 26) + (videoItem.title.length > 26 ? "…" : "");
+      const linkEl = document.getElementById("resultVideoLink");
+      if (linkEl) {
+        linkEl.href = originUrl || "#";
+        linkEl.title = originUrl || "";
+        linkEl.style.display = originUrl ? "inline-block" : "none";
+      }
       switchView("current", document.querySelector('.view-switch button[data-view="current"]'));
       renderFilmstrip(null);
       document.getElementById("viewCards").innerHTML = `<div class="empty-hint">正在拉流抽帧并调用多模态模型逐秒拆解，请稍候...</div>`;
@@ -2282,9 +2363,6 @@
 
       const payload = {
         mode: "api",
-        api_key: document.getElementById("overrideKey").value.trim(),
-        base_url: document.getElementById("overrideBaseUrl").value.trim(),
-        model: document.getElementById("overrideModel").value.trim(),
         temperature: (defaultCfg && defaultCfg.api && defaultCfg.api.temperature) || 0.7,
         max_iterations: 16,
         video_item: videoItem,
@@ -2366,15 +2444,24 @@
 
       const report = dd.report || {};
       const title = (report.video && report.video.title) || fallbackTitle || fileName;
+      const awemeId = (report.video && report.video.aweme_id) || "";
+      const originUrl = ((report.video && report.video.video_url) || (awemeId ? `https://www.douyin.com/video/${awemeId}` : "")).trim();
       currentReportText = report.final_answer || "";
       currentGlobalAnchors = dd.global_anchors || "";
       currentVideoMeta = {
-        film_id: (report.video && report.video.aweme_id) || fileName.replace(/\.json$/i, ""),
+        film_id: awemeId || fileName.replace(/\.json$/i, ""),
         title,
+        video_url: originUrl,
       };
       currentSubView = "cards";
       document.getElementById("fullRelayBox").style.display = "none";
       document.getElementById("resultHeading").textContent = title.slice(0, 26) + (title.length > 26 ? "…" : "");
+      const linkEl = document.getElementById("resultVideoLink");
+      if (linkEl) {
+        linkEl.href = originUrl || "#";
+        linkEl.title = originUrl || "";
+        linkEl.style.display = originUrl ? "inline-block" : "none";
+      }
       document.getElementById("fullReportPre").textContent = currentReportText;
       switchView("current", document.querySelector('.view-switch button[data-view="current"]'));
       renderFilmstrip(dd.shots_preview || null);
