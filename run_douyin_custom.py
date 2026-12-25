@@ -94,7 +94,7 @@ async def run_crawler(args: argparse.Namespace) -> None:
     config.SAVE_LOGIN_STATE = True
     config.CRAWLER_TYPE = crawler_type
     config.START_PAGE = 1
-    config.CRAWLER_MAX_NOTES_COUNT = max(10, int(args.max_count))
+    config.CRAWLER_MAX_NOTES_COUNT = max(1, min(100, int(args.max_count)))
     config.ENABLE_GET_COMMENTS = bool(args.with_comments)
     config.HEADLESS = bool(args.headless)
 
