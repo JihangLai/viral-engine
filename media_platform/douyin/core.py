@@ -11,7 +11,6 @@ from playwright.async_api import (BrowserContext, BrowserType, Page,
 
 import config
 from base.base_crawler import AbstractCrawler
-from proxy.proxy_ip_pool import IpInfoModel, create_ip_pool
 from store import douyin as douyin_store
 from tools import utils
 from var import crawler_type_var
@@ -70,11 +69,7 @@ class DouYinCrawler(AbstractCrawler):
         await self.dy_client.update_cookies(browser_context=self.browser_context)
 
     async def start(self) -> None:
-        playwright_proxy_format, httpx_proxy_format = None, None
-        if config.ENABLE_IP_PROXY:
-            ip_proxy_pool = await create_ip_pool(config.IP_PROXY_POOL_COUNT, enable_validate_ip=True)
-            ip_proxy_info: IpInfoModel = await ip_proxy_pool.get_proxy()
-            playwright_proxy_format, httpx_proxy_format = self.format_proxy_info(ip_proxy_info)
+        httpx_proxy_format = None
 
         async with async_playwright() as playwright:
             # Launch a browser context.
@@ -122,7 +117,10 @@ class DouYinCrawler(AbstractCrawler):
                 elif self.crawler_type == "detail":
                     await self.get_specified_awemes()
             finally:
-                await self.dy_client.close()
+                try:
+                    await asyncio.wait_for(self.dy_client.close(), timeout=5.0)
+                except Exception:
+                    pass
                 await self.close()
 
             utils.logger.info("[DouYinCrawler.start] Douyin Crawler finished ...")
@@ -181,63 +179,130 @@ class DouYinCrawler(AbstractCrawler):
             await asyncio.sleep(2)
 
     async def crawl_keyword(self, keyword: str, sort_type_enum: SearchSortType):
-        utils.logger.info(f"[DouYinCrawler.search] Current keyword: {keyword}, sort_type: {sort_type_enum}")
+        target_count = max(1, min(100, int(config.CRAWLER_MAX_NOTES_COUNT or 10)))
+        utils.logger.info(
+            f"[DouYinCrawler.search] Current keyword: {keyword}, sort_type: {sort_type_enum}, target_count: {target_count}"
+        )
         dy_limit_count = 10
-        if config.CRAWLER_MAX_NOTES_COUNT < dy_limit_count:
-            config.CRAWLER_MAX_NOTES_COUNT = dy_limit_count
-        
         start_page = self.start_page
         aweme_list: List[str] = []
+        seen_ids = set()
         page = 0
+        cursor = start_page * dy_limit_count
+        search_id = ""
+        # 预留足够翻页余量，避免图文笔记占比高时凑不齐目标视频条数，同时防止无限翻页
+        max_pages = max(6, (target_count // 4) + 5)
+        fetched_pages = 0
+        empty_gain_pages = 0
         relogin_tried = False
-        while (page - start_page + 1) * dy_limit_count <= config.CRAWLER_MAX_NOTES_COUNT:
+
+        while len(aweme_list) < target_count and fetched_pages < max_pages:
             if page < start_page:
                 utils.logger.info(f"[DouYinCrawler.search] Skip {page}")
                 page += 1
                 continue
+            if fetched_pages > 0:
+                # 翻页间温和停顿，避免连续同源请求触发抖音风控挂起
+                await asyncio.sleep(1.2)
             try:
-                posts_res = await self.dy_client.search_info_by_keyword(keyword=keyword,
-                                                                        offset=page * dy_limit_count,
-                                                                        sort_type=sort_type_enum,
-                                                                        publish_time=PublishTimeType.UNLIMITED
-                                                                        )
+                posts_res = await self.dy_client.search_info_by_keyword(
+                    keyword=keyword,
+                    offset=cursor,
+                    sort_type=sort_type_enum,
+                    publish_time=PublishTimeType.UNLIMITED,
+                    search_id=search_id,
+                )
             except DataFetchError:
-                if not relogin_tried and self.login_type == "qrcode":
+                if not relogin_tried and self.login_type == "qrcode" and not aweme_list:
                     relogin_tried = True
                     utils.logger.warning(f"[DouYinCrawler.search] 搜索请求失败，怀疑本地登录态已过期，自动唤起扫码重新登录...")
                     await self._perform_qrcode_login()
                     continue
-                utils.logger.error(f"[DouYinCrawler.search] search douyin keyword: {keyword} failed")
+                utils.logger.warning(f"[DouYinCrawler.search] 翻页请求结束或超时（已采 {len(aweme_list)}/{target_count} 条），自动收尾停止")
                 break
 
             if "data" not in posts_res or not posts_res.get("data"):
-                if not relogin_tried and self.login_type == "qrcode" and page == start_page:
+                if not relogin_tried and self.login_type == "qrcode" and page == start_page and not aweme_list:
                     relogin_tried = True
                     utils.logger.warning(
                         f"[DouYinCrawler.search] 搜索返回空数据（keys={list(posts_res.keys())}），自动唤起扫码重新登录并重试..."
                     )
                     await self._perform_qrcode_login()
                     continue
-                utils.logger.error(f"[DouYinCrawler.search] search douyin keyword: {keyword} failed，账号也许被风控或未登录。Response keys: {posts_res.keys()}")
+                utils.logger.info(
+                    f"[DouYinCrawler.search] 无更多可采集结果（已采有效视频 {len(aweme_list)}/{target_count}），自动结束爬取"
+                )
                 break
 
             page += 1
-            data_list = posts_res.get("data")
-            utils.logger.info(f"[DouYinCrawler.search] Received data length: {len(data_list) if data_list else 0}")
+            fetched_pages += 1
+            next_cursor = posts_res.get("cursor")
+            cursor = int(next_cursor) if isinstance(next_cursor, int) and next_cursor > cursor else (cursor + dy_limit_count)
+            log_pb = posts_res.get("log_pb") or {}
+            extra_info = posts_res.get("extra") or {}
+            if not search_id:
+                search_id = str(log_pb.get("impr_id") or extra_info.get("logid") or "").strip()
 
+            data_list = posts_res.get("data") or []
+            before_cnt = len(aweme_list)
+            utils.logger.info(f"[DouYinCrawler.search] Page {page} received {len(data_list)} raw items (collected {len(aweme_list)}/{target_count})")
+
+            skipped_non_video = 0
             for post_item in data_list:
-                try:
-                    aweme_info: Dict = post_item.get("aweme_info") or \
-                                       post_item.get("aweme_mix_info", {}).get("mix_items")[0]
-                except (TypeError, IndexError, AttributeError) as e:
-                    utils.logger.warning(f"[DouYinCrawler.search] Parse item failed: {e}. Item keys: {post_item.keys() if isinstance(post_item, dict) else 'Not a dict'}")
+                if len(aweme_list) >= target_count:
+                    break
+                if not isinstance(post_item, dict):
                     continue
+                aweme_info: Optional[Dict] = post_item.get("aweme_info")
                 if not aweme_info:
-                    utils.logger.warning(f"[DouYinCrawler.search] No aweme_info found in item. Keys: {post_item.keys()}")
+                    mix_items = (post_item.get("aweme_mix_info") or {}).get("mix_items")
+                    if isinstance(mix_items, list) and mix_items:
+                        aweme_info = mix_items[0]
+                if not isinstance(aweme_info, dict):
                     continue
-                aweme_list.append(aweme_info.get("aweme_id", ""))
+                aweme_id = str(aweme_info.get("aweme_id") or "").strip()
+                if not aweme_id or aweme_id in seen_ids:
+                    continue
+
+                # 自动过滤抖音图文笔记与纯音频条目，只采集可抽帧拆解的真实视频
+                if not douyin_store.is_real_video_aweme(aweme_info):
+                    skipped_non_video += 1
+                    continue
+
+                # 若搜索卡片缺失真实时长，自动补充调用一次详情接口获取完整 duration 与高清流地址
+                if douyin_store.extract_aweme_duration_ms(aweme_info) <= 0:
+                    try:
+                        detail = await self.dy_client.get_video_by_id(aweme_id)
+                        if isinstance(detail, dict) and douyin_store.extract_aweme_duration_ms(detail) > 0:
+                            aweme_info = detail
+                    except Exception as ex:  # noqa: BLE001
+                        utils.logger.warning(f"[DouYinCrawler.search] 补齐作品 {aweme_id} 时长详情失败: {ex}")
+
+                seen_ids.add(aweme_id)
+                aweme_list.append(aweme_id)
                 await douyin_store.update_douyin_aweme(aweme_item=aweme_info)
-        utils.logger.info(f"[DouYinCrawler.search] keyword:{keyword}, aweme_list:{aweme_list}")
+
+            gained = len(aweme_list) - before_cnt
+            if skipped_non_video:
+                utils.logger.info(
+                    f"[DouYinCrawler.search] 本页自动跳过 {skipped_non_video} 条图文/非视频笔记（已采有效视频 {len(aweme_list)}/{target_count}）"
+                )
+            if len(aweme_list) >= target_count:
+                utils.logger.info(f"[DouYinCrawler.search] 已达到目标数量 {target_count} 条有效视频，自动停止爬取")
+                break
+            if gained == 0:
+                empty_gain_pages += 1
+                if empty_gain_pages >= 2:
+                    utils.logger.info(
+                        f"[DouYinCrawler.search] 连续 {empty_gain_pages} 页无新增有效视频（已采 {len(aweme_list)}/{target_count}），自动结束爬取"
+                    )
+                    break
+            else:
+                empty_gain_pages = 0
+            if posts_res.get("has_more") == 0:
+                break
+
+        utils.logger.info(f"[DouYinCrawler.search] keyword:{keyword}, collected {len(aweme_list)}/{target_count} videos")
         await self.batch_get_note_comments(aweme_list)
 
     async def get_specified_awemes(self):
@@ -301,19 +366,6 @@ class DouYinCrawler(AbstractCrawler):
             except DataFetchError as e:
                 utils.logger.error(f"[DouYinCrawler.get_comments] aweme_id: {aweme_id} get comments failed, error: {e}")
 
-    @staticmethod
-    def format_proxy_info(ip_proxy_info: IpInfoModel) -> Tuple[Optional[Dict], Optional[Dict]]:
-        """format proxy info for playwright and httpx"""
-        playwright_proxy = {
-            "server": f"{ip_proxy_info.protocol}{ip_proxy_info.ip}:{ip_proxy_info.port}",
-            "username": ip_proxy_info.user,
-            "password": ip_proxy_info.password,
-        }
-        httpx_proxy = {
-            f"{ip_proxy_info.protocol}": f"http://{ip_proxy_info.user}:{ip_proxy_info.password}@{ip_proxy_info.ip}:{ip_proxy_info.port}"
-        }
-        return playwright_proxy, httpx_proxy
-
     async def create_douyin_client(self, httpx_proxy: Optional[str]) -> DOUYINClient:
         """Create douyin client"""
         cookie_str, cookie_dict = utils.convert_cookies(await self.browser_context.cookies())  # type: ignore
@@ -375,6 +427,9 @@ class DouYinCrawler(AbstractCrawler):
             return browser_context
 
     async def close(self) -> None:
-        """Close browser context"""
-        await self.browser_context.close()
+        """Close browser context with timeout guard so crawler exits cleanly."""
+        try:
+            await asyncio.wait_for(self.browser_context.close(), timeout=8.0)
+        except Exception as exc:
+            utils.logger.warning(f"[DouYinCrawler.close] 关闭浏览器上下文超时或异常（忽略并退出）: {exc}")
         utils.logger.info("[DouYinCrawler.close] Browser context closed ...")

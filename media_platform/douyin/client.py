@@ -182,16 +182,11 @@ class DOUYINClient(AbstractApiClient):
             offset: int = 0,
             search_channel: SearchChannelType = SearchChannelType.GENERAL,
             sort_type: SearchSortType = SearchSortType.GENERAL,
-            publish_time: PublishTimeType = PublishTimeType.UNLIMITED
+            publish_time: PublishTimeType = PublishTimeType.UNLIMITED,
+            search_id: str = "",
     ):
         """
-        DouYin Web Search API
-        :param keyword:
-        :param offset:
-        :param search_channel:
-        :param sort_type:
-        :param publish_time: ·
-        :return:
+        DouYin Web Search API（支持翻页 search_id 上下文与双层超时保护，防止翻页连接挂起卡死）
         """
         params = {
             "keyword": keyword,
@@ -204,6 +199,8 @@ class DOUYINClient(AbstractApiClient):
             "offset": offset,
             "count": 10  # must be set to 10
         }
+        if search_id:
+            params["search_id"] = search_id
         referer_url = "https://www.douyin.com/search/" + keyword
         referer_url += f"?publish_time={publish_time.value}&sort_type={sort_type.value}&type=general"
 
@@ -213,35 +210,62 @@ class DOUYINClient(AbstractApiClient):
                 await self.__process_req_params(page_params, self.headers)
                 query = '&'.join([f'{k}={v}' for k, v in page_params.items()])
                 url = f"{self._host}/aweme/v1/web/general/search/single/?{query}"
-                utils.logger.info(f"[DOUYINClient] Fetching via Playwright: {url}")
-                
-                # Encode referer if needed, but usually fetch handles it. 
-                # Keeping it consistent with httpx path:
+                utils.logger.info(f"[DOUYINClient] Fetching via Playwright (offset={offset}): {url[:140]}...")
+
                 quoted_referer = urllib.parse.quote(referer_url, safe=':/')
-                
-                js_code = f"""
-                async () => {{
-                    const response = await fetch("{url}", {{
-                        method: "GET",
-                        headers: {{
-                            "Referer": "{quoted_referer}",
-                            "User-Agent": "{self.headers.get('User-Agent')}"
-                        }}
-                    }});
-                    return await response.json();
-                }}
+                js_code = """
+                async ({ targetUrl, refUrl }) => {
+                    const ctrl = new AbortController();
+                    const timer = setTimeout(() => ctrl.abort(), 12000);
+                    try {
+                        const response = await fetch(targetUrl, {
+                            method: "GET",
+                            credentials: "include",
+                            referrer: refUrl,
+                            signal: ctrl.signal
+                        });
+                        const text = await response.text();
+                        if (!text) return { _empty: true, _status: response.status };
+                        try {
+                            return JSON.parse(text);
+                        } catch (e) {
+                            return { _non_json: true, _status: response.status, _snippet: text.slice(0, 120) };
+                        }
+                    } finally {
+                        clearTimeout(timer);
+                    }
+                }
                 """
-                return await self.playwright_page.evaluate(js_code)
+                res = await asyncio.wait_for(
+                    self.playwright_page.evaluate(js_code, {"targetUrl": url, "refUrl": quoted_referer}),
+                    timeout=15.0,
+                )
+                if isinstance(res, dict) and not res.get("_empty") and not res.get("_non_json"):
+                    return res
+                utils.logger.warning(f"[DOUYINClient] Playwright 搜索返回异常或空响应（offset={offset}）：{res}")
+                if offset > 0:
+                    # 翻页阶段若被风控拦截或返回空，直接返回空结果让上层优雅结束，避免继续卡死
+                    return {"data": [], "has_more": 0}
+            except asyncio.TimeoutError:
+                utils.logger.warning(f"[DOUYINClient] Playwright 搜索请求超时（>15s, offset={offset}）")
+                if offset > 0:
+                    return {"data": [], "has_more": 0}
             except Exception as e:
                 utils.logger.error(f"[DOUYINClient] Playwright fetch failed: {e}, falling back to httpx")
 
         headers = copy.copy(self.headers)
         headers["Referer"] = urllib.parse.quote(referer_url, safe=':/')
-        return await self.get("/aweme/v1/web/general/search/single/", params, headers=headers)
+        try:
+            return await asyncio.wait_for(
+                self.get("/aweme/v1/web/general/search/single/", params, headers=headers),
+                timeout=15.0,
+            )
+        except asyncio.TimeoutError as exc:
+            raise DataFetchError(f"抖音搜索接口请求超时（offset={offset}）") from exc
 
     async def get_video_by_id(self, aweme_id: str) -> Any:
         """
-        DouYin Video Detail API（优先走 Playwright 同源 fetch 携带浏览器 Uifid 与登录指纹）
+        DouYin Video Detail API（优先走 Playwright 同源 fetch 携带浏览器 Uifid 与登录指纹，带超时保护）
         """
         params = {
             "aweme_id": aweme_id
@@ -252,17 +276,25 @@ class DOUYINClient(AbstractApiClient):
                 await self.__process_req_params(page_params, self.headers)
                 query = '&'.join([f'{k}={v}' for k, v in page_params.items()])
                 url = f"{self._host}/aweme/v1/web/aweme/detail/?{query}"
-                utils.logger.info(f"[DOUYINClient] Fetching detail via Playwright: {url}")
+                utils.logger.info(f"[DOUYINClient] Fetching detail via Playwright: {url[:140]}...")
                 js_code = """
                 async (targetUrl) => {
-                    const response = await fetch(targetUrl, {
-                        method: "GET",
-                        credentials: "include"
-                    });
-                    return await response.json();
+                    const ctrl = new AbortController();
+                    const timer = setTimeout(() => ctrl.abort(), 10000);
+                    try {
+                        const response = await fetch(targetUrl, {
+                            method: "GET",
+                            credentials: "include",
+                            signal: ctrl.signal
+                        });
+                        const text = await response.text();
+                        return text ? JSON.parse(text) : {};
+                    } finally {
+                        clearTimeout(timer);
+                    }
                 }
                 """
-                res = await self.playwright_page.evaluate(js_code, url)
+                res = await asyncio.wait_for(self.playwright_page.evaluate(js_code, url), timeout=12.0)
                 if isinstance(res, dict) and res.get("aweme_detail"):
                     return res.get("aweme_detail", {})
             except Exception as e:
@@ -270,7 +302,7 @@ class DOUYINClient(AbstractApiClient):
 
         headers = copy.copy(self.headers)
         headers.pop("Origin", None)
-        res = await self.get("/aweme/v1/web/aweme/detail/", params, headers)
+        res = await asyncio.wait_for(self.get("/aweme/v1/web/aweme/detail/", params, headers), timeout=12.0)
         return res.get("aweme_detail", {})
 
     async def get_aweme_comments(self, aweme_id: str, cursor: int = 0):
