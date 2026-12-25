@@ -2,19 +2,16 @@
 """
 抖音爆款视频拆解智能体命令行入口 (LangChain create_react_agent)
 
-支持两种模型调用方式：
-1. 写入 API 模式 (`--mode api`)：可直接通过命令行传入 --api-key / --base-url / --model，或读取 .env
-2. Muse 调用模式 (`--mode muse`)：读取 .env 中的 MUSE_* 或通过命令行覆盖
+统一基于 OpenAI 兼容多模态视觉协议调用：
+- 默认直接读取本地 `.env` 中的 `LLM_API_KEY` / `LLM_BASE_URL` / `LLM_MODEL`；
+- 也支持通过命令行 `--api-key` / `--base-url` / `--model` 临时覆盖。
 
 示例：
-  # 1) 使用 .env 中配置的 API，自主读取最新爬虫 CSV 中热度最高的视频并拆解
-  python run_breakdown_agent.py --mode api --query "读取最新爬虫 CSV 中热度最高的视频并进行爆款拆解" --save
+  # 1) 使用 .env 中配置的多模态模型，对最新爬虫 CSV 中热度最高的第 1 条视频做流式抽帧拆解
+  python run_breakdown_agent.py --csv-latest --save --verbose
 
-  # 2) 直接在命令中写入 API 参数拆解指定视频 ID
-  python run_breakdown_agent.py --mode api --api-key your_api_key_here --base-url https://your-llm-endpoint/v1 --model your_model_name --video-id 7612897462147217061
-
-  # 3) 使用 Muse 兼容通道触发扫码爬虫采集或读取爬虫 CSV 拆解
-  python run_breakdown_agent.py --mode muse --query "先调用 crawl_douyin_by_qrcode 扫码爬取关键词“防脱洗发水”，再对热度最高的第 1 条做拉片拆解" --verbose
+  # 2) 按抖音作品 ID 或链接流式抽帧拆解
+  python run_breakdown_agent.py --video-id 7612897462147217061 --save
 """
 import argparse
 import os
@@ -38,17 +35,11 @@ from src.sources import DouyinCrawlerSource
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="基于 LangChain create_react_agent 的抖音爆款视频拆解智能体（支持写入 API 与 Muse 双模式）"
+        description="基于 LangChain 的抖音爆款视频流式逐秒拉片拆解智能体（OpenAI 兼容多模态协议）"
     )
-    parser.add_argument(
-        "--mode",
-        choices=["api", "muse"],
-        default=None,
-        help="大模型调用方式：api（写入/直连 API）或 muse（Muse OpenAI 兼容接口）；默认读取 .env 中的 AGENT_MODE",
-    )
-    parser.add_argument("--api-key", default="", help="显式写入 API Key（api 模式）或 Muse API Key（muse 模式）")
-    parser.add_argument("--base-url", default="", help="显式写入接口 Base URL")
-    parser.add_argument("--model", default="", help="显式写入模型名称")
+    parser.add_argument("--api-key", default="", help="可选临时覆盖 API Key（默认读取本地 .env）")
+    parser.add_argument("--base-url", default="", help="可选临时覆盖接口 Base URL（默认读取本地 .env）")
+    parser.add_argument("--model", default="", help="可选临时覆盖模型名称（默认读取本地 .env）")
     parser.add_argument("--temperature", type=float, default=0.7, help="模型采样温度（默认 0.7）")
     parser.add_argument("--max-iterations", type=int, default=8, help="ReAct 最大推理步数（默认 8）")
 
@@ -67,34 +58,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _build_agent_from_args(args: argparse.Namespace) -> DouyinBreakdownAgent:
-    mode = args.mode
-    has_explicit = any([args.api_key, args.base_url, args.model])
-
-    if mode == "muse":
-        cfg = AgentModelConfig.for_muse(
-            api_key=args.api_key,
-            base_url=args.base_url,
-            model=args.model,
-            temperature=args.temperature,
-        )
-    elif mode == "api":
-        if has_explicit:
-            cfg = AgentModelConfig.for_api(
-                api_key=args.api_key or AgentModelConfig.from_env("api").api_key,
-                base_url=args.base_url,
-                model=args.model,
-                temperature=args.temperature,
-            )
-        else:
-            cfg = AgentModelConfig.from_env(mode="api", temperature=args.temperature)
-    else:
-        cfg = AgentModelConfig.from_env(mode=None, temperature=args.temperature)
-        if args.api_key:
-            cfg.api_key = args.api_key.strip()
-        if args.base_url:
-            cfg.base_url = args.base_url.strip()
-        if args.model:
-            cfg.model = args.model.strip()
+    cfg = AgentModelConfig.from_env(temperature=args.temperature)
+    if args.api_key:
+        cfg.api_key = args.api_key.strip()
+    if args.base_url:
+        cfg.base_url = args.base_url.strip()
+    if args.model:
+        cfg.model = args.model.strip()
 
     return DouyinBreakdownAgent(
         config=cfg,
