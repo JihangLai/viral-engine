@@ -35,6 +35,7 @@ numpy==1.26.4
 langchain>=0.3.0,<0.4.0
 langchain-core>=0.3.0,<0.4.0
 langchain-openai>=0.3.0,<0.4.0
+langgraph>=0.2.60,<0.7.0
 openai>=1.55.0,<2.0.0
 opencv-python==4.9.0.80
 openpyxl==3.1.2
