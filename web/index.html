@@ -983,6 +983,125 @@
       background: #fff9f2;
     }
 
+    .critic-panel {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid #e6d5bf;
+      background: #fff9f0;
+      font-size: 12.5px;
+    }
+
+    .critic-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .critic-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-weight: 600;
+      font-size: 12px;
+    }
+
+    .critic-badge.pass {
+      background: #e6f4ea;
+      color: #26643a;
+      border: 1px solid #b7dfc3;
+    }
+
+    .critic-badge.warn {
+      background: #fef1e1;
+      color: #9e5214;
+      border: 1px solid #f0cba0;
+    }
+
+    .critic-scores {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 8px 0;
+    }
+
+    .critic-score-pill {
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: #fffdf9;
+      border: 1px solid var(--border);
+      font-size: 11.5px;
+      color: var(--ink-soft);
+    }
+
+    .critic-details {
+      margin-top: 8px;
+    }
+
+    .critic-details summary {
+      cursor: pointer;
+      color: var(--terracotta);
+      font-weight: 600;
+      font-size: 12px;
+      user-select: none;
+    }
+
+    .critic-compare-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 10px;
+    }
+
+    .critic-thumb-card {
+      width: 112px;
+      background: #fffdf9;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px;
+      font-size: 11px;
+      color: var(--ink-soft);
+    }
+
+    .critic-thumb-card.best {
+      border-color: var(--terracotta);
+      box-shadow: 0 0 0 1px rgba(198, 93, 59, 0.22);
+    }
+
+    .critic-thumb-card img {
+      width: 100%;
+      height: 118px;
+      object-fit: cover;
+      border-radius: 5px;
+      display: block;
+      margin-bottom: 5px;
+      background: #f1e6d8;
+    }
+
+    .critic-defects {
+      margin: 8px 0 6px;
+      padding-left: 18px;
+      color: var(--ink-soft);
+      line-height: 1.55;
+    }
+
+    .full-video-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      margin-bottom: 12px;
+      border-radius: var(--radius-md);
+      border: 1px solid #e6cfb6;
+      background: #fff9f0;
+    }
+
     .toast {
       position: fixed;
       right: 24px;
@@ -1064,6 +1183,14 @@
             <option value="1K">1K（默认/省费用）</option>
             <option value="2K">2K 高清</option>
             <option value="4K">4K 超清</option>
+          </select>
+        </div>
+        <div>
+          <label>首帧视觉自检（Critic Agent）</label>
+          <select id="imageCriticMode">
+            <option value="reflect_1">开启 · 自动反思优化 1 轮（推荐）</option>
+            <option value="audit_only">仅双图打分诊断（不重绘）</option>
+            <option value="off">关闭自检（单轮直出）</option>
           </select>
         </div>
       </div>
@@ -1172,6 +1299,14 @@
 
       <!-- 视图 1b：当前拆解 - 完整拉片报告 -->
       <div id="viewReport" style="display:none;">
+        <div id="fullVideoToolbar" class="full-video-toolbar" style="display:none;">
+          <div style="display:flex;flex-direction:column;gap:3px;">
+            <strong style="font-size:13.5px;color:var(--ink);">完整复刻视频生成（按各分镜提示词 + 各分镜首帧图调用 API 并合成全片）</strong>
+            <span id="fullVideoReadyHint" style="font-size:12px;color:var(--ink-soft);"></span>
+          </div>
+          <button id="btnGenerateFullVideo" class="btn-primary" style="padding:7px 14px;font-size:12.5px;white-space:nowrap;" onclick="generateFullVideoFromReport()">生成完整复刻视频</button>
+        </div>
+        <div id="fullVideoOutBox" style="display:none;margin-bottom:14px;"></div>
         <pre id="fullReportPre" class="full-report">暂无拉片报告。</pre>
       </div>
 
@@ -1204,6 +1339,7 @@
     let currentShotsPreview = null;
     let currentGeneratedImagesByShot = {};
     let currentGeneratedVideosByShot = {};
+    let currentFullVideos = [];
     let currentMuseArtifactsByShot = {};
     let shotT2iLang = {};
     let selectedAwemeId = "";
@@ -1319,6 +1455,9 @@
       const toggleBtn = document.getElementById("toggleReportBtn");
       if (toggleBtn) {
         toggleBtn.textContent = currentSubView === "report" ? "返回卡片" : "完整报告";
+      }
+      if (inCurrent && currentSubView === "report") {
+        updateFullVideoReadySummary();
       }
     }
 
@@ -1647,6 +1786,135 @@
       }
     }
 
+    function formatGraphBadge(graphSummary) {
+      if (!graphSummary || !graphSummary.orchestrator) return "";
+      if (graphSummary.used_fallback_markdown) return "LangGraph 降级兼容";
+      const repairs = Number(graphSummary.repair_rounds || 0);
+      if (repairs > 0) return `LangGraph 自动修复 ${repairs} 轮`;
+      return graphSummary.validation_passed ? "LangGraph 校验通过" : "LangGraph 已归一化";
+    }
+
+    function getShotReferenceFrameUrl(shotIdx) {
+      if (!currentShotsPreview || !Array.isArray(currentShotsPreview.shots)) return "";
+      const shotCard = currentShotCards[shotIdx] || {};
+      const shotObj = currentShotsPreview.shots.find(s => Number(s.shot_id) === Number(shotCard.shot_id))
+        || currentShotsPreview.shots[shotIdx];
+      if (!shotObj || !Array.isArray(shotObj.frames) || !shotObj.frames.length) return "";
+      const validFrames = shotObj.frames.filter(f => f && f.image_url);
+      if (!validFrames.length) return "";
+      const prefIdx = Number(shotCard.best_frame_index);
+      if (Number.isInteger(prefIdx) && prefIdx >= 0 && prefIdx < validFrames.length) {
+        return validFrames[prefIdx].image_url;
+      }
+      return validFrames[0].image_url;
+    }
+
+    function applyCriticPromptToShot(shotIdx) {
+      const imgs = currentGeneratedImagesByShot[String(shotIdx + 1)] || [];
+      const critic = imgs[0] && imgs[0].critic;
+      const shot = currentShotCards[shotIdx];
+      if (!critic || !shot) return toast("暂无可回填的修订提示词");
+      const recEn = (critic.recommended_t2i_en || "").trim();
+      const recZh = (critic.recommended_t2i_zh || "").trim();
+      if (!recEn && !recZh) return toast("当前质检记录未包含修订提示词");
+      if (recEn) updateShotField(shotIdx, "t2i_en", recEn);
+      if (recZh) updateShotField(shotIdx, "t2i_zh", recZh);
+      const editor = document.getElementById(`t2i-editor-${shotIdx}`);
+      if (editor) {
+        const curLang = shotT2iLang[shotIdx] || "en";
+        const nextVal = curLang === "zh" ? (shot.t2i_zh || shot.t2i_en || "") : (shot.t2i_en || shot.t2i_zh || "");
+        editor.value = nextVal;
+        autoResizeTextarea(editor);
+      }
+      toast(`已将第 ${shotIdx + 1} 镜 Vision Critic 修订提示词回填至编辑框`);
+    }
+
+    function renderCriticBlock(shotIdx, critic) {
+      if (!critic || typeof critic !== "object") return "";
+      if (!critic.enabled) {
+        if (!critic.skip_reason) return "";
+        return `<div class="critic-panel" style="color:var(--ink-faint);">视觉自检未启用：${esc(critic.skip_reason)}</div>`;
+      }
+      const rounds = Array.isArray(critic.rounds) ? critic.rounds : [];
+      const bestRoundNo = Number(critic.best_round || rounds.length || 1);
+      const bestRound = rounds.find(r => Number(r.round) === bestRoundNo) || rounds[rounds.length - 1] || null;
+      const bestCritique = bestRound && bestRound.critique ? bestRound.critique : null;
+      const score = critic.final_score;
+      const passed = critic.passed === true;
+      const reflected = Number(critic.reflected_rounds || 0);
+      const delta = Number(critic.improved_delta || 0);
+      const deltaText = delta > 0 ? `（+${delta.toFixed(1)}）` : (delta < 0 ? `（${delta.toFixed(1)}）` : "");
+      const hasRec = Boolean((critic.recommended_t2i_en || "").trim() || (critic.recommended_t2i_zh || "").trim());
+
+      const badgeText = score !== null && score !== undefined
+        ? `视觉一致度 ${Number(score).toFixed(1)}/10 · ${passed ? "达标通过" : "建议微调"}`
+        : "视觉自检已降级跳过";
+      const roundSummary = reflected > 0
+        ? `已自动反思优化 ${reflected} 轮${deltaText} · 择优锁定 V${bestRoundNo}`
+        : `单轮质检完成（阈值 ${Number(critic.threshold || 7.5).toFixed(1)}）`;
+
+      const scorePills = bestCritique ? `
+        <div class="critic-scores">
+          <span class="critic-score-pill">构图占比 ${Number(bestCritique.composition_score).toFixed(1)}</span>
+          <span class="critic-score-pill">主体还原 ${Number(bestCritique.subject_score).toFixed(1)}</span>
+          <span class="critic-score-pill">光影色板 ${Number(bestCritique.lighting_color_score).toFixed(1)}</span>
+          <span class="critic-score-pill">质感画幅 ${Number(bestCritique.camera_aspect_score).toFixed(1)}</span>
+        </div>
+      ` : "";
+
+      const compareCards = [];
+      if (critic.reference_frame_url) {
+        compareCards.push(`
+          <div class="critic-thumb-card">
+            <a href="${esc(critic.reference_frame_url)}" target="_blank"><img src="${esc(critic.reference_frame_url)}" alt="原片参考帧" /></a>
+            <div><strong>原片真实帧</strong></div>
+            <div>对比基准</div>
+          </div>
+        `);
+      }
+      rounds.forEach(r => {
+        const isBest = Number(r.round) === bestRoundNo;
+        const sc = r.critique && r.critique.overall_score !== undefined ? `${Number(r.critique.overall_score).toFixed(1)}/10` : "未评分";
+        compareCards.push(`
+          <div class="critic-thumb-card ${isBest ? "best" : ""}">
+            <a href="${esc(r.image_url)}" target="_blank"><img src="${esc(r.image_url)}" alt="第 ${r.round} 轮生成图" /></a>
+            <div><strong>V${r.round}${isBest ? "（定稿）" : ""}</strong></div>
+            <div>评分：${esc(sc)}</div>
+          </div>
+        `);
+      });
+
+      const defectsList = bestCritique && Array.isArray(bestCritique.defects) && bestCritique.defects.length
+        ? `<ul class="critic-defects">${bestCritique.defects.map(d => `<li>${esc(d)}</li>`).join("")}</ul>`
+        : "";
+      const suggestionHtml = bestCritique && bestCritique.suggestion
+        ? `<div style="margin-top:4px;color:var(--ink);"><strong>反思建议：</strong>${esc(bestCritique.suggestion)}</div>`
+        : "";
+      const errorHtml = bestRound && bestRound.critic_error
+        ? `<div style="margin-top:4px;color:#9e5214;">${esc(bestRound.critic_error)}</div>`
+        : "";
+
+      return `
+        <div class="critic-panel">
+          <div class="critic-bar">
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+              <span class="critic-badge ${passed ? "pass" : "warn"}">${esc(badgeText)}</span>
+              <span style="color:var(--ink-soft);">${esc(roundSummary)}</span>
+            </div>
+            ${hasRec ? `<button class="btn-soft" onclick="applyCriticPromptToShot(${shotIdx})">回填修订提示词</button>` : ""}
+          </div>
+          ${scorePills}
+          <details class="critic-details"${reflected > 0 || !passed ? " open" : ""}>
+            <summary>查看 Vision Critic 双图对比与反思详情（共 ${rounds.length} 轮）</summary>
+            ${compareCards.length ? `<div class="critic-compare-grid">${compareCards.join("")}</div>` : ""}
+            ${defectsList}
+            ${suggestionHtml}
+            ${errorHtml}
+          </details>
+        </div>
+      `;
+    }
+
     function renderGeminiImagesInto(shotIdx, images) {
       const container = document.getElementById(`gemini-img-shot-${shotIdx}`);
       if (!container) return;
@@ -1654,11 +1922,13 @@
       if (!list.length) {
         container.style.display = "none";
         container.innerHTML = "";
+        updateFullVideoReadySummary();
         return;
       }
       const latest = list[0];
       const metaTags = [latest.model, latest.aspect_ratio, latest.image_size].filter(Boolean).join(" · ");
       const timeTag = latest.created_at ? ` · ${latest.created_at}` : "";
+      const criticBlock = renderCriticBlock(shotIdx, latest.critic);
       const historyLinks = list.length > 1
         ? `
           <div class="gemini-history-links">
@@ -1673,20 +1943,22 @@
       container.innerHTML = `
         <div class="relay-box completed">
           <div class="relay-box-head">
-            <span>第 ${shotIdx + 1} 镜 · Gemini 首帧参考图${metaTags ? `（${esc(metaTags)}）` : ""}${esc(timeTag)}</span>
+            <span>第 ${shotIdx + 1} 镜 · 首帧参考图${metaTags ? `（${esc(metaTags)}）` : ""}${esc(timeTag)}</span>
             <span class="relay-id">${esc(latest.file_name || "")}</span>
           </div>
           <div class="gemini-preview">
-            <img src="${esc(latest.image_url)}" alt="${esc(latest.file_name || "Gemini 参考图")}" />
+            <img src="${esc(latest.image_url)}" alt="${esc(latest.file_name || "首帧参考图")}" />
             <div style="display:flex;flex-direction:column;gap:8px;min-width:140px;">
               <a class="btn-soft" style="text-align:center;text-decoration:none;" href="${esc(latest.image_url)}" target="_blank">新标签查看原图</a>
               <a class="btn-soft" style="text-align:center;text-decoration:none;" href="${esc(latest.image_url)}" download="${esc(latest.file_name || "reference.png")}">下载参考图</a>
               <div style="font-size:11.5px;color:var(--ink-faint);">文件大小：${Math.round((latest.size_bytes || 0) / 1024)} KB</div>
             </div>
           </div>
+          ${criticBlock}
           ${historyLinks}
         </div>
       `;
+      updateFullVideoReadySummary();
     }
 
     function renderGeneratedVideosInto(shotIdx, videos) {
@@ -1859,6 +2131,246 @@
       });
     }
 
+    function _getShotDurationForFullVideo(shotCard, shotIdx) {
+      const direct = Number(shotCard && shotCard.duration_sec);
+      if (Number.isFinite(direct) && direct > 0) return direct;
+      if (currentShotsPreview && Array.isArray(currentShotsPreview.shots)) {
+        const previewShot = currentShotsPreview.shots.find(s => Number(s.shot_id) === Number(shotCard && shotCard.shot_id))
+          || currentShotsPreview.shots[shotIdx];
+        const pvDur = Number(previewShot && previewShot.duration_sec);
+        if (Number.isFinite(pvDur) && pvDur > 0) return pvDur;
+      }
+      const m = String((shotCard && shotCard.title) || "").match(/（(\d+(?:\.\d+)?)s）/);
+      if (m) return Number(m[1]) || 0;
+      return 0;
+    }
+
+    function updateFullVideoReadySummary() {
+      const bar = document.getElementById("fullVideoToolbar");
+      const hint = document.getElementById("fullVideoReadyHint");
+      if (!bar || !hint) return;
+      const total = currentShotCards.length;
+      if (!total) {
+        bar.style.display = "none";
+        return;
+      }
+      bar.style.display = "flex";
+      let readyImgCnt = 0;
+      currentShotCards.forEach((_, idx) => {
+        const imgs = currentGeneratedImagesByShot[String(idx + 1)] || [];
+        if (imgs.length && imgs[0].file_name) readyImgCnt += 1;
+      });
+      const resEl = document.getElementById("geminiVideoResolution");
+      const resText = resEl ? resEl.value : "360p";
+      const missingTip = readyImgCnt < total
+        ? `（其余 ${total - readyImgCnt} 镜未生成首帧图，将自动按导演脚本补全）`
+        : "（全部分镜首帧图均已就绪）";
+      hint.textContent = `共 ${total} 个分镜 · 已就绪 ${readyImgCnt}/${total} 镜首帧图 ${missingTip} · 当前画质 ${resText}`;
+    }
+
+    function renderFullVideosBox(videos) {
+      currentFullVideos = Array.isArray(videos) ? videos.filter(Boolean) : [];
+      const box = document.getElementById("fullVideoOutBox");
+      if (!box) return;
+      if (!currentFullVideos.length) {
+        box.style.display = "none";
+        box.innerHTML = "";
+        return;
+      }
+      const latest = currentFullVideos[0];
+      const metaParts = [
+        latest.model,
+        latest.aspect_ratio,
+        latest.resolution,
+        latest.shot_count ? `共 ${latest.shot_count} 镜` : "",
+        latest.total_duration_sec ? `${latest.total_duration_sec}s` : "",
+      ].filter(Boolean).join(" · ");
+      const timeTag = latest.created_at ? ` · ${latest.created_at}` : "";
+      const clips = Array.isArray(latest.clips) ? latest.clips : [];
+      const clipsLinks = clips.length > 1
+        ? `
+          <div class="gemini-history-links">
+            <span>本次合成的分镜片段：</span>
+            ${clips.map(c => `<a href="${esc(c.video_url)}" target="_blank">第 ${c.shot_index} 镜（${c.duration_sec || ""}s）</a>`).join("")}
+          </div>
+        `
+        : "";
+      const historyLinks = currentFullVideos.length > 1
+        ? `
+          <div class="gemini-history-links">
+            <span>历史完整复刻视频（共 ${currentFullVideos.length} 条）：</span>
+            ${currentFullVideos.slice(1, 6).map((v, i) => `
+              <a href="${esc(v.video_url)}" target="_blank">全片 #${i + 2}${v.created_at ? `（${esc(v.created_at.slice(5, 16))}）` : ""}</a>
+            `).join("")}
+          </div>
+        `
+        : "";
+      box.style.display = "block";
+      box.innerHTML = `
+        <div class="relay-box completed">
+          <div class="relay-box-head">
+            <span>完整复刻视频成片${metaParts ? `（${esc(metaParts)}）` : ""}${esc(timeTag)}</span>
+            <span class="relay-id">${esc(latest.file_name || "")}</span>
+          </div>
+          <div class="video-preview">
+            <video src="${esc(latest.video_url)}" controls preload="metadata"></video>
+            <div style="display:flex;flex-direction:column;gap:8px;min-width:155px;">
+              <a class="btn-soft" style="text-align:center;text-decoration:none;" href="${esc(latest.video_url)}" target="_blank">新标签播放全片</a>
+              <a class="btn-soft" style="text-align:center;text-decoration:none;" href="${esc(latest.video_url)}" download="${esc(latest.file_name || "full_remake.mp4")}">下载完整 MP4</a>
+              <div style="font-size:11.5px;color:var(--ink-faint);">文件大小：${Math.round((latest.size_bytes || 0) / 1024)} KB</div>
+            </div>
+          </div>
+          ${clipsLinks}
+          ${historyLinks}
+        </div>
+      `;
+    }
+
+    async function generateFullVideoFromReport() {
+      if (!currentShotCards.length) return toast("当前报告暂无可生成的分镜数据");
+      const btn = document.getElementById("btnGenerateFullVideo");
+      if (btn && btn.disabled) return;
+
+      const shotsPayload = [];
+      for (let idx = 0; idx < currentShotCards.length; idx++) {
+        const c = currentShotCards[idx];
+        const promptText = (c.per_second || c.t2i_en || c.t2i_zh || "").trim();
+        if (!promptText) {
+          return toast(`第 ${idx + 1} 镜缺少提示词，无法启动全片生成`);
+        }
+        const imgs = currentGeneratedImagesByShot[String(idx + 1)] || [];
+        const ffFile = (imgs.length && imgs[0].file_name) ? imgs[0].file_name : "";
+        shotsPayload.push({
+          shot_index: Number(c.shot_id) || (idx + 1),
+          title: c.title || `镜头 ${idx + 1}`,
+          prompt: promptText,
+          first_frame_file: ffFile,
+          duration_sec: _getShotDurationForFullVideo(c, idx),
+        });
+      }
+
+      const restoreBtn = () => {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "生成完整复刻视频";
+        }
+      };
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "全片生成中...";
+      }
+
+      const aspectRatio = currentVideoMeta.aspect_ratio || document.getElementById("geminiAspectRatio").value;
+      const resolution = document.getElementById("geminiVideoResolution").value;
+      const defaultDuration = parseInt(document.getElementById("geminiVideoDuration").value || "5", 10);
+      const attachedCnt = shotsPayload.filter(s => s.first_frame_file).length;
+
+      const box = document.getElementById("fullVideoOutBox");
+      box.style.display = "block";
+      box.innerHTML = `
+        <div class="relay-box">
+          <div class="relay-box-head">
+            <span id="fullVideoProgressText">正在提交完整复刻视频任务（共 ${shotsPayload.length} 镜，已绑定 ${attachedCnt} 镜首帧图）...</span>
+            <span class="relay-id">${esc(resolution)}</span>
+          </div>
+          <div id="fullVideoClipsProgress" style="font-size:12px;color:var(--ink-soft);margin-top:6px;">逐镜调用多模态视频 API 后将自动用 ffmpeg 合成完整 MP4，请耐心等待。</div>
+        </div>
+      `;
+
+      try {
+        const res = await fetch("/api/media/generate-full-video", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            film_id: currentVideoMeta.film_id,
+            global_anchors: currentGlobalAnchors,
+            aspect_ratio: aspectRatio,
+            resolution,
+            default_duration_sec: defaultDuration,
+            shots: shotsPayload,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          restoreBtn();
+          box.innerHTML = `
+            <div class="relay-box failed">
+              <div class="relay-box-head"><span>完整复刻视频生成失败</span></div>
+              <pre class="relay-answer">${esc(data.detail || "启动全片视频任务失败")}</pre>
+            </div>
+          `;
+          return toast(data.detail || "启动全片视频生成失败");
+        }
+
+        const taskId = data.task_id;
+        toast(`已提交全片复刻视频任务（共 ${data.total_shots} 镜，已绑 ${data.attached_first_frames} 镜首帧图）`);
+        const timer = setInterval(async () => {
+          try {
+            const tr = await fetch(`/api/media/video-tasks/${encodeURIComponent(taskId)}`);
+            const td = await tr.json();
+            if (td.status === "pending" || td.status === "running") {
+              const pText = document.getElementById("fullVideoProgressText");
+              if (pText && td.message) pText.textContent = td.message;
+              const cBox = document.getElementById("fullVideoClipsProgress");
+              if (cBox && Array.isArray(td.clips) && td.clips.length) {
+                cBox.innerHTML = `已完成 ${td.completed_shots || td.clips.length}/${td.total_shots || shotsPayload.length} 镜：`
+                  + td.clips.map(c => `<a style="margin-right:8px;color:var(--terracotta);" href="${esc(c.video_url)}" target="_blank">第 ${c.shot_index} 镜 ✓</a>`).join("");
+              }
+              return;
+            }
+            clearInterval(timer);
+            restoreBtn();
+            if (td.status === "failed") {
+              const doneClips = Array.isArray(td.clips) && td.clips.length
+                ? `<div class="gemini-history-links"><span>失败前已保存的分镜片段：</span>${td.clips.map(c => `<a href="${esc(c.video_url)}" target="_blank">第 ${c.shot_index} 镜</a>`).join("")}</div>`
+                : "";
+              box.innerHTML = `
+                <div class="relay-box failed">
+                  <div class="relay-box-head"><span>完整复刻视频生成失败</span></div>
+                  <pre class="relay-answer">${esc(td.error || td.message || "未知错误")}</pre>
+                  ${doneClips}
+                </div>
+              `;
+              return toast("完整复刻视频生成失败");
+            }
+            const r = td.result || {};
+            const nextList = [r, ...currentFullVideos.filter(v => v.file_name !== r.file_name)];
+            renderFullVideosBox(nextList);
+            // 同步各分镜片段到单镜视频记录，切回分镜卡片也能直接预览
+            if (Array.isArray(r.clips)) {
+              r.clips.forEach(clip => {
+                const k = String(clip.shot_index);
+                const prev = Array.isArray(currentGeneratedVideosByShot[k]) ? currentGeneratedVideosByShot[k] : [];
+                const item = {
+                  file_name: clip.file_name,
+                  video_url: clip.video_url,
+                  duration_sec: clip.duration_sec,
+                  first_frame_used: clip.first_frame_used,
+                  model: r.model,
+                  aspect_ratio: r.aspect_ratio,
+                  resolution: r.resolution,
+                  created_at: r.created_at,
+                };
+                currentGeneratedVideosByShot[k] = [item, ...prev.filter(x => x.file_name !== item.file_name)];
+                renderGeneratedVideosInto(Number(clip.shot_index) - 1, currentGeneratedVideosByShot[k]);
+              });
+            }
+            toast(td.message || "完整复刻视频生成完成");
+          } catch (e) {
+            // 临时网络抖动继续轮询
+          }
+        }, 3000);
+      } catch (err) {
+        restoreBtn();
+        box.innerHTML = `
+          <div class="relay-box failed">
+            <div class="relay-box-head"><span>完整复刻视频生成异常</span></div>
+            <pre class="relay-answer">${esc(err.message)}</pre>
+          </div>
+        `;
+      }
+    }
+
     /* ==================== 多模态视频 API 直连生成（自动携带本镜定稿首帧参考图） ==================== */
     async function generateGeminiVideoForShot(shotIdx) {
       const shot = currentShotCards[shotIdx];
@@ -1984,13 +2496,19 @@
         btn.textContent = "生图中...";
       }
 
+      const criticModeEl = document.getElementById("imageCriticMode");
+      const criticMode = criticModeEl ? criticModeEl.value : "reflect_1";
+      const enableCritic = criticMode !== "off";
+      const maxReflectRounds = criticMode === "reflect_1" ? 1 : 0;
+      const referenceFrameUrl = enableCritic ? getShotReferenceFrameUrl(shotIdx) : "";
+
       const container = document.getElementById(`gemini-img-shot-${shotIdx}`);
       container.style.display = "block";
       container.innerHTML = `
         <div class="relay-box">
           <div class="relay-box-head">
-            <span>第 ${shotIdx + 1} 镜 · 正在按首帧生图提示词调用 Gemini API 生成参考图...</span>
-            <span class="relay-id">首帧参考图生成中</span>
+            <span id="img-progress-${shotIdx}">第 ${shotIdx + 1} 镜 · 正在启动首帧参考图生图${enableCritic ? "与视觉自检反思" : ""}...</span>
+            <span class="relay-id">${enableCritic ? "Critic 状态机运行中" : "首帧参考图生成中"}</span>
           </div>
         </div>
       `;
@@ -2007,6 +2525,9 @@
             shot_index: shotIdx + 1,
             aspect_ratio: document.getElementById("geminiAspectRatio").value,
             image_size: document.getElementById("geminiImageSize").value,
+            reference_frame_url: referenceFrameUrl,
+            enable_critic: enableCritic,
+            max_reflect_rounds: maxReflectRounds,
           }),
         });
         const data = await res.json();
@@ -2014,7 +2535,7 @@
           restoreBtn();
           container.innerHTML = `
             <div class="relay-box failed">
-              <div class="relay-box-head"><span>第 ${shotIdx + 1} 镜 Gemini 生图失败</span></div>
+              <div class="relay-box-head"><span>第 ${shotIdx + 1} 镜首帧生图失败</span></div>
               <pre class="relay-answer">${esc(data.detail || "启动生图任务失败")}</pre>
             </div>
           `;
@@ -2022,22 +2543,28 @@
         }
 
         const taskId = data.task_id;
-        toast(`已提交第 ${shotIdx + 1} 镜 Gemini 生图任务`);
+        toast(`已提交第 ${shotIdx + 1} 镜首帧生图${enableCritic ? "与视觉自检" : ""}任务`);
         const timer = setInterval(async () => {
           try {
             const tr = await fetch(`/api/media/image-tasks/${encodeURIComponent(taskId)}`);
             const td = await tr.json();
-            if (td.status === "pending" || td.status === "running") return;
+            if (td.status === "pending" || td.status === "running") {
+              const progEl = document.getElementById(`img-progress-${shotIdx}`);
+              if (progEl && td.message) {
+                progEl.textContent = `第 ${shotIdx + 1} 镜 · ${td.message}`;
+              }
+              return;
+            }
             clearInterval(timer);
             restoreBtn();
             if (td.status === "failed") {
               container.innerHTML = `
                 <div class="relay-box failed">
-                  <div class="relay-box-head"><span>第 ${shotIdx + 1} 镜 Gemini 生图失败</span></div>
+                  <div class="relay-box-head"><span>第 ${shotIdx + 1} 镜首帧生图失败</span></div>
                   <pre class="relay-answer">${esc(td.error || td.message || "未知错误")}</pre>
                 </div>
               `;
-              return toast("Gemini 生图失败");
+              return toast("首帧生图失败");
             }
             const r = td.result || {};
             const key = String(shotIdx + 1);
@@ -2045,7 +2572,7 @@
             const nextList = [r, ...prev.filter(x => x.file_name !== r.file_name)];
             currentGeneratedImagesByShot[key] = nextList;
             renderGeminiImagesInto(shotIdx, nextList);
-            toast(`第 ${shotIdx + 1} 镜 Gemini 参考图生成完成`);
+            toast(td.message || `第 ${shotIdx + 1} 镜首帧参考图生成完成`);
           } catch (e) {
             // 临时网络抖动继续轮询
           }
@@ -2346,8 +2873,11 @@
       currentShotCards = [];
       currentGlobalAnchors = "";
       currentGeneratedImagesByShot = {};
+      currentFullVideos = [];
       currentSubView = "cards";
       document.getElementById("fullRelayBox").style.display = "none";
+      renderFullVideosBox([]);
+      updateFullVideoReadySummary();
       loadCsvVideos();
       document.getElementById("resultHeading").textContent = videoItem.title.slice(0, 26) + (videoItem.title.length > 26 ? "…" : "");
       const linkEl = document.getElementById("resultVideoLink");
@@ -2413,7 +2943,10 @@
           t.generated_videos_by_shot || {},
           t.muse_artifacts_by_shot || {}
         );
-        setStatus("ok", `逐帧拆解完成 · ${t.result.model} · 已自动保存`, { showCopy: true, showCancel: false });
+        renderFullVideosBox(t.full_videos_for_film || []);
+        updateFullVideoReadySummary();
+        const gBadge = formatGraphBadge(t.graph_summary);
+        setStatus("ok", `逐帧拆解完成 · ${t.result.model}${gBadge ? ` · ${gBadge}` : ""} · 已自动保存`, { showCopy: true, showCancel: false });
         loadCsvVideos();
       };
 
@@ -2471,7 +3004,10 @@
         dd.generated_videos_by_shot || {},
         dd.muse_artifacts_by_shot || {}
       );
-      setStatus("ok", `历史报告 · ${report.created_at || ""} · ${report.model || ""}`, { showCopy: true, showCancel: false });
+      renderFullVideosBox(dd.full_videos_for_film || []);
+      updateFullVideoReadySummary();
+      const gBadge = formatGraphBadge(dd.graph_summary);
+      setStatus("ok", `历史报告 · ${report.created_at || ""} · ${report.model || ""}${gBadge ? ` · ${gBadge}` : ""}`, { showCopy: true, showCancel: false });
     }
 
     async function loadHistory() {

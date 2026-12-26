@@ -10,9 +10,12 @@ Gemini 多模态视频生成适配模块（基于官方 google-genai SDK Interac
 4. 生成的 MP4 视频原子写入本地 `data/generated_videos/` 目录（已被 `.gitignore` 忽略）。
 """
 import base64
+import json
 import mimetypes
 import os
 import re
+import shutil
+import subprocess
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -317,3 +320,161 @@ class GeminiVideoGenerator:
             "interaction_id": str(getattr(interaction, "id", "") or ""),
             "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         }
+
+
+def _probe_video_clip(clip_path: Path) -> Dict[str, Any]:
+    """用 ffprobe 读取单段 MP4 的真实分辨率、时长与是否含音轨，供全片无损对齐拼接使用。"""
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return {"width": 0, "height": 0, "duration": 5.0, "has_audio": False}
+    try:
+        proc = subprocess.run(
+            [
+                ffprobe,
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type,width,height:format=duration",
+                "-of",
+                "json",
+                str(clip_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return {"width": 0, "height": 0, "duration": 5.0, "has_audio": False}
+        info = json.loads(proc.stdout or "{}")
+        width = 0
+        height = 0
+        has_audio = False
+        for s in info.get("streams") or []:
+            ctype = s.get("codec_type")
+            if ctype == "video" and not width:
+                width = int(s.get("width") or 0)
+                height = int(s.get("height") or 0)
+            elif ctype == "audio":
+                has_audio = True
+        dur_raw = (info.get("format") or {}).get("duration")
+        dur = float(dur_raw) if dur_raw else 5.0
+        return {"width": width, "height": height, "duration": max(0.5, dur), "has_audio": has_audio}
+    except Exception:
+        return {"width": 0, "height": 0, "duration": 5.0, "has_audio": False}
+
+
+def concat_video_clips_ffmpeg(
+    clip_paths: List[str],
+    output_dir: Optional[str] = None,
+    film_id: str = "",
+    aspect_ratio: str = "9:16",
+    timeout_sec: int = 300,
+) -> Dict[str, Any]:
+    """将按分镜生成的多个 MP4 片段标准化对齐并用 ffmpeg 原子拼接为一条完整复刻视频。"""
+    valid_paths = [Path(p) for p in (clip_paths or []) if p and Path(p).is_file() and Path(p).stat().st_size > 0]
+    if not valid_paths:
+        raise GeminiVideoError("没有可用于合成完整复刻视频的有效分镜 MP4 片段。")
+
+    out_dir = Path(output_dir) if output_dir else DEFAULT_GENERATED_VIDEOS_DIR
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    slug = _sanitize_slug(film_id, fallback="film", max_len=16)
+    rand = uuid.uuid4().hex[:6]
+    file_name = f"vid_{slug}_full_{ts}_{rand}.mp4"
+    target_path = out_dir / file_name
+    tmp_path = out_dir / f".tmp_{file_name}"
+
+    probes = [_probe_video_clip(p) for p in valid_paths]
+    total_dur = round(sum(float(pr.get("duration") or 0.0) for pr in probes), 2)
+
+    # 仅 1 个镜头时直接原子拷贝，零重复转码损耗
+    if len(valid_paths) == 1:
+        try:
+            shutil.copyfile(valid_paths[0], tmp_path)
+            os.replace(tmp_path, target_path)
+        except Exception as exc:
+            tmp_path.unlink(missing_ok=True)
+            raise GeminiVideoError(f"保存单镜完整复刻视频失败: {exc}") from exc
+        return {
+            "ok": True,
+            "file_name": file_name,
+            "file_path": str(target_path),
+            "size_bytes": target_path.stat().st_size,
+            "shot_count": 1,
+            "total_duration_sec": total_dur,
+            "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        }
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise GeminiVideoError("未在系统 PATH 中找到 ffmpeg，无法将各分镜片段合成为完整复刻视频。")
+
+    norm_ar = _normalize_video_aspect_ratio(aspect_ratio)
+    target_w = probes[0].get("width") or (720 if norm_ar == "9:16" else 1280)
+    target_h = probes[0].get("height") or (1280 if norm_ar == "9:16" else 720)
+    target_w = max(2, int(target_w) - (int(target_w) % 2))
+    target_h = max(2, int(target_h) - (int(target_h) % 2))
+    any_audio = any(pr.get("has_audio") for pr in probes)
+
+    cmd: List[str] = [ffmpeg, "-y"]
+    for p in valid_paths:
+        cmd.extend(["-i", str(p)])
+
+    filter_parts: List[str] = []
+    concat_inputs: List[str] = []
+    for idx, pr in enumerate(probes):
+        filter_parts.append(
+            f"[{idx}:v]scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,"
+            f"pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=24,format=yuv420p[v{idx}]"
+        )
+        if any_audio:
+            if pr.get("has_audio"):
+                filter_parts.append(
+                    f"[{idx}:a]aformat=sample_rates=48000:channel_layouts=stereo,aresample=async=1[a{idx}]"
+                )
+            else:
+                seg_dur = max(0.5, float(pr.get("duration") or 5.0))
+                filter_parts.append(
+                    f"aevalsrc=0:channel_layout=stereo:sample_rate=48000:d={seg_dur:.3f}[a{idx}]"
+                )
+            concat_inputs.append(f"[v{idx}][a{idx}]")
+        else:
+            concat_inputs.append(f"[v{idx}]")
+
+    n = len(valid_paths)
+    if any_audio:
+        filter_parts.append(f"{''.join(concat_inputs)}concat=n={n}:v=1:a=1[outv][outa]")
+    else:
+        filter_parts.append(f"{''.join(concat_inputs)}concat=n={n}:v=1:a=0[outv]")
+
+    cmd.extend(["-filter_complex", ";".join(filter_parts), "-map", "[outv]"])
+    if any_audio:
+        cmd.extend(["-map", "[outa]", "-c:a", "aac", "-b:a", "128k"])
+    else:
+        cmd.append("-an")
+    cmd.extend(["-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(tmp_path)])
+
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=max(60, int(timeout_sec)), check=False)
+        if proc.returncode != 0 or not tmp_path.is_file() or tmp_path.stat().st_size <= 0:
+            err_tail = (proc.stderr or proc.stdout or "").strip()[-400:]
+            raise GeminiVideoError(f"ffmpeg 拼接完整复刻视频失败：{err_tail or f'退出码 {proc.returncode}'}")
+        os.replace(tmp_path, target_path)
+    except GeminiVideoError:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    except Exception as exc:
+        tmp_path.unlink(missing_ok=True)
+        raise GeminiVideoError(f"ffmpeg 合成完整复刻视频异常：{exc}") from exc
+
+    final_probe = _probe_video_clip(target_path)
+    return {
+        "ok": True,
+        "file_name": file_name,
+        "file_path": str(target_path),
+        "size_bytes": target_path.stat().st_size,
+        "shot_count": n,
+        "total_duration_sec": round(float(final_probe.get("duration") or total_dur), 2),
+        "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }

@@ -10,6 +10,7 @@ from .gemini_video import (
     GeminiVideoError,
     GeminiVideoGenerator,
     compose_i2v_prompt,
+    concat_video_clips_ffmpeg,
 )
 from .muse_relay import (
     MuseRelayClient,
@@ -33,6 +34,7 @@ __all__ = [
     "GeminiVideoError",
     "GeminiVideoGenerator",
     "compose_i2v_prompt",
+    "concat_video_clips_ffmpeg",
     "MuseRelayClient",
     "MuseRelayError",
     "build_relay_prompt",
